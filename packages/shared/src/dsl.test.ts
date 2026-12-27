@@ -1,0 +1,44 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { UpsertTestCaseSchema } from "./api-contracts.js";
+import { canonicalizeSteps, TestDefinitionSchema } from "./dsl.js";
+
+test("DSL accepts valid accessible steps and rejects non-assertion tests at contract level", () => {
+  const valid = TestDefinitionSchema.safeParse({
+    name: "User login",
+    steps: [
+      { action: "navigate", url: "/login" },
+      { action: "fill", target: { label: "Email" }, value: "student@jiit.ac.in" },
+      { action: "click", target: { role: "button", name: "Sign in" } },
+      { action: "assertUrl", value: "/events" },
+    ],
+  });
+  assert.equal(valid.success, true);
+
+  const noAssertion = UpsertTestCaseSchema.safeParse({
+    name: "Click only",
+    steps: [{ action: "click", target: { role: "button", name: "Submit" } }],
+    linkedClaims: [],
+  });
+  assert.equal(noAssertion.success, false);
+});
+
+test("DSL rejects javascript URLs and disallowed ARIA roles", () => {
+  const badUrl = TestDefinitionSchema.safeParse({
+    name: "XSS",
+    steps: [{ action: "navigate", url: "javascript:alert(1)" }],
+  });
+  assert.equal(badUrl.success, false);
+
+  const badRole = TestDefinitionSchema.safeParse({
+    name: "Bad role",
+    steps: [{ action: "click", target: { role: "script" as never, name: "x" } }],
+  });
+  assert.equal(badRole.success, false);
+});
+
+test("canonicalizeSteps produces stable JSON independent of key ordering", () => {
+  const a = canonicalizeSteps([{ action: "click", target: { name: "Go", role: "button" } }]);
+  const b = canonicalizeSteps([{ target: { role: "button", name: "Go" }, action: "click" }]);
+  assert.equal(a, b);
+});

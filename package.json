@@ -1,0 +1,23 @@
+{
+  "name": "prooftrail",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Open-source claim-to-evidence software verification platform powered by Playwright",
+  "license": "MIT",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace=packages/shared && npm run build --workspace=apps/worker && npm run build --workspace=apps/demo-target && npm run build --workspace=apps/web",
+    "typecheck": "npm run typecheck --workspace=packages/shared && npm run typecheck --workspace=apps/worker && npm run typecheck --workspace=apps/demo-target && npm run typecheck --workspace=apps/web",
+    "test": "npm run test --workspace=packages/shared && npm run test --workspace=apps/demo-target && npm run test --workspace=apps/web && npm run test --workspace=apps/worker",
+    "dev:web": "npm run dev --workspace=apps/web",
+    "dev:worker": "npm run dev --workspace=apps/worker",
+    "dev:demo": "npm run dev --workspace=apps/demo-target",
+    "demo:local": "npm run build --workspace=packages/shared && npm run build --workspace=apps/demo-target && npm run build --workspace=apps/worker && node apps/worker/dist/local-demo.js"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}
