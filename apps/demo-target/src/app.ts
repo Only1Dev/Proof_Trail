@@ -682,3 +682,10 @@ export async function handleDemoRequest(
     layout("Not Found", state, `<div class="card"><h1>404 — Page Not Found</h1></div>`),
   );
 }
+
+export default async function handler(
+  req: IncomingMessage,
+  res: ServerResponse,
+): Promise<void> {
+  await handleDemoRequest(req, res);
+}
