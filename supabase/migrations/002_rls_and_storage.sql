@@ -44,26 +44,32 @@ ALTER TABLE public.test_results ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.evidence ENABLE ROW LEVEL SECURITY;
 
 -- Profiles: users can view/update only their own profile
+DROP POLICY IF EXISTS "profiles_select_own" ON public.profiles;
 CREATE POLICY "profiles_select_own" ON public.profiles
   FOR SELECT USING (auth.uid() = id);
+DROP POLICY IF EXISTS "profiles_update_own" ON public.profiles;
 CREATE POLICY "profiles_update_own" ON public.profiles
   FOR UPDATE USING (auth.uid() = id) WITH CHECK (auth.uid() = id);
 
 -- Projects: owner full CRUD
+DROP POLICY IF EXISTS "projects_owner_all" ON public.projects;
 CREATE POLICY "projects_owner_all" ON public.projects
   FOR ALL USING (auth.uid() = owner_id) WITH CHECK (auth.uid() = owner_id);
 
 -- Helper check pattern: project belongs to auth.uid()
+DROP POLICY IF EXISTS "claims_owner_all" ON public.claims;
 CREATE POLICY "claims_owner_all" ON public.claims
   FOR ALL
   USING (EXISTS (SELECT 1 FROM public.projects p WHERE p.id = project_id AND p.owner_id = auth.uid()))
   WITH CHECK (EXISTS (SELECT 1 FROM public.projects p WHERE p.id = project_id AND p.owner_id = auth.uid()));
 
+DROP POLICY IF EXISTS "test_cases_owner_all" ON public.test_cases;
 CREATE POLICY "test_cases_owner_all" ON public.test_cases
   FOR ALL
   USING (EXISTS (SELECT 1 FROM public.projects p WHERE p.id = project_id AND p.owner_id = auth.uid()))
   WITH CHECK (EXISTS (SELECT 1 FROM public.projects p WHERE p.id = project_id AND p.owner_id = auth.uid()));
 
+DROP POLICY IF EXISTS "claim_test_links_owner_all" ON public.claim_test_links;
 CREATE POLICY "claim_test_links_owner_all" ON public.claim_test_links
   FOR ALL
   USING (
@@ -81,19 +87,23 @@ CREATE POLICY "claim_test_links_owner_all" ON public.claim_test_links
     )
   );
 
+DROP POLICY IF EXISTS "verification_runs_owner_all" ON public.verification_runs;
 CREATE POLICY "verification_runs_owner_all" ON public.verification_runs
   FOR ALL
   USING (EXISTS (SELECT 1 FROM public.projects p WHERE p.id = project_id AND p.owner_id = auth.uid()))
   WITH CHECK (EXISTS (SELECT 1 FROM public.projects p WHERE p.id = project_id AND p.owner_id = auth.uid()));
 
+DROP POLICY IF EXISTS "test_runs_owner_select_insert" ON public.test_runs;
 CREATE POLICY "test_runs_owner_select_insert" ON public.test_runs
   FOR SELECT
   USING (EXISTS (SELECT 1 FROM public.projects p WHERE p.id = project_id AND p.owner_id = auth.uid()));
 
+DROP POLICY IF EXISTS "test_runs_owner_insert" ON public.test_runs;
 CREATE POLICY "test_runs_owner_insert" ON public.test_runs
   FOR INSERT
   WITH CHECK (EXISTS (SELECT 1 FROM public.projects p WHERE p.id = project_id AND p.owner_id = auth.uid()));
 
+DROP POLICY IF EXISTS "run_claim_links_owner_select_insert" ON public.run_claim_links;
 CREATE POLICY "run_claim_links_owner_select_insert" ON public.run_claim_links
   FOR SELECT
   USING (
@@ -104,6 +114,7 @@ CREATE POLICY "run_claim_links_owner_select_insert" ON public.run_claim_links
     )
   );
 
+DROP POLICY IF EXISTS "run_claim_links_owner_insert" ON public.run_claim_links;
 CREATE POLICY "run_claim_links_owner_insert" ON public.run_claim_links
   FOR INSERT
   WITH CHECK (
@@ -114,6 +125,7 @@ CREATE POLICY "run_claim_links_owner_insert" ON public.run_claim_links
     )
   );
 
+DROP POLICY IF EXISTS "test_results_owner_select" ON public.test_results;
 CREATE POLICY "test_results_owner_select" ON public.test_results
   FOR SELECT
   USING (
@@ -124,6 +136,7 @@ CREATE POLICY "test_results_owner_select" ON public.test_results
     )
   );
 
+DROP POLICY IF EXISTS "evidence_owner_select" ON public.evidence;
 CREATE POLICY "evidence_owner_select" ON public.evidence
   FOR SELECT
   USING (EXISTS (SELECT 1 FROM public.projects p WHERE p.id = project_id AND p.owner_id = auth.uid()));
