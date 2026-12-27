@@ -1,0 +1,68 @@
+name: "PROOFTRAIL Claim Verification"
+description: "Trigger a PROOFTRAIL verification run against a deployed URL, poll for completion, and write Claim Coverage to the GitHub Actions job summary."
+inputs:
+  prooftrail-url:
+    description: "Base URL of your PROOFTRAIL instance (e.g. https://prooftrail-web-flame.vercel.app)"
+    required: true
+  token:
+    description: "Scoped project CI token (pt_ci_...)"
+    required: true
+  target-url:
+    description: "Optional deployed HTTPS URL override (e.g. preview deployment URL)"
+    required: false
+    default: ""
+  test-case-ids:
+    description: "Optional comma-separated list of test case UUIDs to run (defaults to all enabled tests)"
+    required: false
+    default: ""
+  fail-on-failure:
+    description: "Fail the workflow step if any claim is failed or inconclusive (true/false)"
+    required: false
+    default: "true"
+  timeout-seconds:
+    description: "Maximum seconds to wait for Playwright worker completion"
+    required: false
+    default: "300"
+  poll-interval-seconds:
+    description: "Polling interval in seconds"
+    required: false
+    default: "5"
+outputs:
+  verification-run-id:
+    description: "ID of the triggered verification run"
+    value: ${{ steps.run-prooftrail.outputs.verification-run-id }}
+  status:
+    description: "Terminal status of the verification run"
+    value: ${{ steps.run-prooftrail.outputs.status }}
+  verified-claims:
+    description: "Number of verified claims"
+    value: ${{ steps.run-prooftrail.outputs.verified-claims }}
+  failed-claims:
+    description: "Number of failed claims"
+    value: ${{ steps.run-prooftrail.outputs.failed-claims }}
+  public-report-url:
+    description: "Shareable public report URL if enabled on the project"
+    value: ${{ steps.run-prooftrail.outputs.public-report-url }}
+runs:
+  using: "composite"
+  steps:
+    - name: Verify Node.js runtime
+      shell: bash
+      run: |
+        if ! command -v node >/dev/null 2>&1; then
+          echo "Node.js 22+ is required. Add actions/setup-node@v4 before this step." >&2
+          exit 1
+        fi
+
+    - name: Trigger PROOFTRAIL verification and wait for evidence
+      id: run-prooftrail
+      shell: bash
+      env:
+        PROOFTRAIL_URL: ${{ inputs.prooftrail-url }}
+        PROOFTRAIL_TOKEN: ${{ inputs.token }}
+        PROOFTRAIL_TARGET_URL: ${{ inputs.target-url }}
+        PROOFTRAIL_TEST_CASE_IDS: ${{ inputs.test-case-ids }}
+        PROOFTRAIL_FAIL_ON_FAILURE: ${{ inputs.fail-on-failure }}
+        PROOFTRAIL_TIMEOUT_SECONDS: ${{ inputs.timeout-seconds }}
+        PROOFTRAIL_POLL_INTERVAL_SECONDS: ${{ inputs.poll-interval-seconds }}
+      run: node "${{ github.action_path }}/../../../scripts/prooftrail-ci.mjs"

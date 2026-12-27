@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { UpsertTestCaseSchema } from "./api-contracts.js";
+import { CiTriggerSchema, UpsertTestCaseSchema } from "./api-contracts.js";
 import { canonicalizeSteps, TestDefinitionSchema } from "./dsl.js";
 
 test("DSL accepts valid accessible steps and rejects non-assertion tests at contract level", () => {
@@ -41,4 +41,16 @@ test("canonicalizeSteps produces stable JSON independent of key ordering", () =>
   const a = canonicalizeSteps([{ action: "click", target: { name: "Go", role: "button" } }]);
   const b = canonicalizeSteps([{ target: { role: "button", name: "Go" }, action: "click" }]);
   assert.equal(a, b);
+});
+
+test("CiTriggerSchema validates optional preview targetUrl, gitSha, and gitRef", () => {
+  const valid = CiTriggerSchema.safeParse({
+    targetUrl: "https://preview-123.vercel.app",
+    gitSha: "d7ce510",
+    gitRef: "refs/pull/4/merge",
+  });
+  assert.equal(valid.success, true);
+
+  const badSha = CiTriggerSchema.safeParse({ gitSha: "not-hex!" });
+  assert.equal(badSha.success, false);
 });

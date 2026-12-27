@@ -65,3 +65,18 @@ export const ShareSettingsSchema = z.object({
   isPublicReport: z.boolean(),
   rotateSlug: z.boolean().optional(),
 });
+
+export const CreateCiTokenSchema = z.object({
+  name: z.string().trim().min(1).max(80).default("GitHub Actions CI"),
+});
+
+export const CiTriggerSchema = z.object({
+  targetUrl: SafeApplicationUrlSchema.optional(),
+  testCaseIds: z.array(z.string().uuid()).min(1).max(20).optional(),
+  gitSha: z
+    .string()
+    .trim()
+    .regex(/^[a-fA-F0-9]{7,64}$/, "gitSha must be a 7-64 char hex SHA")
+    .optional(),
+  gitRef: z.string().trim().min(1).max(200).optional(),
+});

@@ -15,6 +15,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import type { PublicReportPayload, RunStatus } from "@prooftrail/shared";
+import { CiIntegrationPanel } from "./CiIntegrationPanel";
 import { ClaimStatusBadge, ErrorCategoryPill, RunStatusBadge } from "./StatusBadge";
 
 interface TestCaseItem {
@@ -319,6 +320,12 @@ export function ProjectOverviewClient({
           </div>
         )}
       </section>
+
+      <CiIntegrationPanel
+        projectId={projectId}
+        appBaseUrl={appBaseUrl}
+        defaultTargetUrl={payload.project.applicationUrl}
+      />
 
       {/* Feature Claims Table */}
       <section className="space-y-3">

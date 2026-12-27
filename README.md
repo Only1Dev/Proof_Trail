@@ -72,7 +72,7 @@ npm run demo:local
 
 ### 3. Configure Supabase & Environment Variables
 
-1. Run the SQL files in `supabase/migrations/` in order (`001_schema.sql`, `002_rls_and_storage.sql`, `003_worker_rpc.sql`) inside your Supabase SQL Editor.
+1. Run the SQL files in `supabase/migrations/` in order (`001_schema.sql`, `002_rls_and_storage.sql`, `003_worker_rpc.sql`, `004_ci_tokens.sql`) — or paste `supabase/COMBINED_SETUP.sql` — inside your Supabase SQL Editor.
 2. Copy `.env.example` into:
    - `apps/web/.env.local` (`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `NEXT_PUBLIC_APP_URL`)
    - `apps/worker/.env` (`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `ALLOW_LOCAL_TARGETS=true` only for local dev)
@@ -97,6 +97,16 @@ npm run dev:worker
 - **Frontend (`apps/web`) & Demo Target (`apps/demo-target`):** Deploy cleanly to Vercel Hobby (`$0`).
 - **Database, Auth & Private Evidence Storage:** Supabase Free (`500 MB` DB, `1 GB` Storage — sufficient for ~400+ screenshot+trace runs).
 - **Playwright Worker (`apps/worker`):** Deploy via `apps/worker/Dockerfile`. Avoid `512 MB` free container tiers for Playwright—headroom of **`>= 1 GB` RAM** with `MAX_CONCURRENT_RUNS=1` prevents Chromium `OOMKilled` errors.
+
+---
+
+## GitHub Actions & CI/CD Trigger
+
+Instead of cloning or executing untrusted repository code on PROOFTRAIL servers, GitHub Actions runs build/deploy in GitHub's own runner and invokes the official composite action (`.github/actions/verify/action.yml`):
+
+1. On any PROOFTRAIL project overview page, generate a scoped **Project CI Token** (`pt_ci_...`) and add it to your repository as the `PROOFTRAIL_CI_TOKEN` secret.
+2. Add `.github/workflows/prooftrail.yml` referencing `Only1Dev/Proof_Trail/.github/actions/verify@main` (optionally passing a preview `target-url`).
+3. PROOFTRAIL enqueues the project's tests (`POST /api/ci/trigger`), polls until the Playwright worker completes (`GET /api/ci/runs/[id]`), writes the Claim Coverage table to `$GITHUB_STEP_SUMMARY`, and enforces the quality gate (`fail-on-failure: "true"`).
 
 ---
 

@@ -6,6 +6,8 @@
    - `supabase/migrations/001_schema.sql`
    - `supabase/migrations/002_rls_and_storage.sql`
    - `supabase/migrations/003_worker_rpc.sql`
+   - `supabase/migrations/004_ci_tokens.sql`
+   (Or run `supabase/COMBINED_SETUP.sql` once.)
 3. Copy from **Project Settings → API**:
    - `Project URL` (`NEXT_PUBLIC_SUPABASE_URL` / `SUPABASE_URL`)
    - `anon` key (`NEXT_PUBLIC_SUPABASE_ANON_KEY`)
@@ -35,3 +37,8 @@
    - `MAX_CONCURRENT_RUNS=1`
    - `ALLOW_LOCAL_TARGETS=false`
 3. Verify startup logs show `[worker:worker-...] Started (maxConcurrent=1, ...)`.
+
+## 5. GitHub Actions CI Trigger
+1. Ensure `supabase/migrations/004_ci_tokens.sql` has been applied in Supabase.
+2. In your PROOFTRAIL project overview, generate a scoped CI token (`pt_ci_...`) and add it to your target repository secrets as `PROOFTRAIL_CI_TOKEN`.
+3. Use `Only1Dev/Proof_Trail/.github/actions/verify@main` in `.github/workflows/prooftrail.yml` (copyable from the project overview page).

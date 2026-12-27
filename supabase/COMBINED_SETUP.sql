@@ -1,3 +1,4 @@
+-- === supabase\migrations\001_schema.sql ===
 -- PROOFTRAIL Initial Normalized Schema
 -- Run via Supabase SQL Editor or `supabase db push`
 
@@ -174,7 +175,7 @@ CREATE TRIGGER trg_claims_updated_at BEFORE UPDATE ON public.claims FOR EACH ROW
 DROP TRIGGER IF EXISTS trg_test_cases_updated_at ON public.test_cases;
 CREATE TRIGGER trg_test_cases_updated_at BEFORE UPDATE ON public.test_cases FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
 
-
+-- === supabase\migrations\002_rls_and_storage.sql ===
 -- PROOFTRAIL Row Level Security, Auto-Profile Trigger, and Private Storage Bucket
 
 -- 1. Create profile automatically when a Supabase user signs up
@@ -346,7 +347,7 @@ CREATE POLICY "evidence_bucket_owner_read" ON storage.objects
     )
   );
 
-
+-- === supabase\migrations\003_worker_rpc.sql ===
 -- PROOFTRAIL Worker Queue & Lease Recovery RPCs
 -- Intended to be executed with SUPABASE_SERVICE_ROLE_KEY inside apps/worker
 
@@ -536,3 +537,36 @@ GRANT EXECUTE ON FUNCTION public.claim_next_test_run(text, integer) TO service_r
 GRANT EXECUTE ON FUNCTION public.renew_run_lease(uuid, text, integer) TO service_role;
 GRANT EXECUTE ON FUNCTION public.sync_verification_run_status(uuid) TO service_role;
 GRANT EXECUTE ON FUNCTION public.reap_stale_runs() TO service_role;
+
+-- === supabase\migrations\004_ci_tokens.sql ===
+-- PROOFTRAIL Phase 2: Scoped CI Tokens & GitHub Actions Trigger Metadata
+
+CREATE TABLE IF NOT EXISTS public.project_ci_tokens (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  project_id uuid NOT NULL REFERENCES public.projects(id) ON DELETE CASCADE,
+  name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 80),
+  token_prefix text NOT NULL,
+  token_hash text NOT NULL UNIQUE,
+  created_by uuid REFERENCES public.profiles(id) ON DELETE SET NULL,
+  last_used_at timestamptz,
+  revoked_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_project_ci_tokens_project ON public.project_ci_tokens(project_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_project_ci_tokens_hash ON public.project_ci_tokens(token_hash) WHERE revoked_at IS NULL;
+
+ALTER TABLE public.project_ci_tokens ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "project_ci_tokens_owner_all" ON public.project_ci_tokens;
+CREATE POLICY "project_ci_tokens_owner_all" ON public.project_ci_tokens
+  FOR ALL
+  USING (EXISTS (SELECT 1 FROM public.projects p WHERE p.id = project_id AND p.owner_id = auth.uid()))
+  WITH CHECK (EXISTS (SELECT 1 FROM public.projects p WHERE p.id = project_id AND p.owner_id = auth.uid()));
+
+ALTER TABLE public.verification_runs
+  ADD COLUMN IF NOT EXISTS trigger_source text NOT NULL DEFAULT 'manual' CHECK (trigger_source IN ('manual', 'github_actions')),
+  ADD COLUMN IF NOT EXISTS git_sha text,
+  ADD COLUMN IF NOT EXISTS git_ref text,
+  ADD COLUMN IF NOT EXISTS target_url_override text;
+
