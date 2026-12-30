@@ -56,6 +56,23 @@ async function extractDomSnapshot(page: Page) {
       }
     }
 
+    // Detect React/Tailwind clickable cards (cursor: pointer) that aren't native <button>/<a>
+    for (const node of document.querySelectorAll("div, article, li, section")) {
+      const el = node as HTMLElement;
+      if (el.offsetParent === null) continue;
+      if (el.querySelector("button, a, input, select, textarea")) continue;
+      const style = window.getComputedStyle(el);
+      if (style.cursor !== "pointer") continue;
+      const txt = clean(el.innerText);
+      if (txt.length < 3 || txt.length > 60) continue;
+      pushElement({
+        kind: "button",
+        label: txt,
+        suggestedAction: "click",
+        target: { text: txt },
+      });
+    }
+
     for (const node of document.querySelectorAll(
       'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="checkbox"]):not([type="radio"]), textarea',
     )) {
@@ -213,8 +230,12 @@ export async function scanLivePageElements(input: {
     for (const candidate of candidateClicks) {
       try {
         const beforeUrl = page.url();
-        const role = candidate.kind === "link" ? "link" : "button";
-        await page.getByRole(role, { name: candidate.label }).first().click({ timeout: 2500 });
+        if (candidate.target.text) {
+          await page.getByText(candidate.target.text).first().click({ timeout: 2500 });
+        } else {
+          const role = candidate.kind === "link" ? "link" : "button";
+          await page.getByRole(role, { name: candidate.label }).first().click({ timeout: 2500 });
+        }
         await page.waitForLoadState("networkidle", { timeout: 2000 }).catch(() => {});
         const afterUrl = page.url();
         if (!afterUrl.startsWith(origin)) {

@@ -311,7 +311,7 @@ function buildFallbackTestForClaim(claim: ClaimRow, scan: PageScanResult | null)
 }
 
 export async function POST(
-  _req: Request,
+  req: Request,
   context: { params: Promise<{ id: string }> },
 ) {
   const auth = await requireAuthenticatedUser();
@@ -320,6 +320,9 @@ export async function POST(
   const { id: projectId } = await context.params;
   const ownership = await ensureProjectOwner(auth.supabase, projectId, auth.user.id);
   if (ownership.response) return ownership.response;
+
+  const { searchParams } = new URL(req.url);
+  const regenerate = searchParams.get("regenerate") === "true";
 
   const appUrl = (ownership.project.application_url ?? "").trim();
   if (!appUrl) {
@@ -368,17 +371,23 @@ export async function POST(
     if (createdClaim) claims = [createdClaim as ClaimRow];
   }
 
+  if (regenerate) {
+    await auth.supabase.from("test_cases").delete().eq("project_id", projectId);
+  }
+
   // Find which claims currently have ZERO enabled linked tests
   const claimIds = claims.map((c) => c.id);
   const { data: existingLinks } =
-    claimIds.length > 0
+    !regenerate && claimIds.length > 0
       ? await auth.supabase
           .from("claim_test_links")
           .select("claim_id, test_case_id")
           .in("claim_id", claimIds)
       : { data: [] };
 
-  const enabledTestSet = new Set((existingTests ?? []).map((t) => t.id));
+  const enabledTestSet = regenerate
+    ? new Set<string>()
+    : new Set((existingTests ?? []).map((t) => t.id));
   const coveredClaimIds = new Set(
     (existingLinks ?? [])
       .filter((l) => enabledTestSet.has(l.test_case_id))
@@ -389,7 +398,7 @@ export async function POST(
   let createdTestsCount = 0;
 
   if (uncoveredClaims.length > 0) {
-    let scanResult = (latestScan?.result_json as PageScanResult | null) ?? null;
+    let scanResult = regenerate ? null : ((latestScan?.result_json as PageScanResult | null) ?? null);
 
     // Wait briefly (up to 12s) for the worker's Chromium scan if one isn't completed yet
     if (!scanResult) {
