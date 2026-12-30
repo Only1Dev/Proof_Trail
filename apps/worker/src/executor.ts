@@ -68,6 +68,13 @@ class NavigationFailureError extends Error {
   }
 }
 
+class RateLimitError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "RateLimitError";
+  }
+}
+
 function sha256Buffer(buf: Buffer | string): string {
   return crypto.createHash("sha256").update(buf).digest("hex");
 }
@@ -118,6 +125,9 @@ function classifyStepError(
 
   if (err instanceof SsrfBlockedError) {
     return { category: "invalid_definition", runStatus: "inconclusive", message };
+  }
+  if (err instanceof RateLimitError) {
+    return { category: "infrastructure_error", runStatus: "inconclusive", message };
   }
   if (
     message.includes("Target page, context or browser has been closed") ||
@@ -403,12 +413,26 @@ export async function executeTestRun(params: ExecuteRunParams): Promise<Executio
             const targetUrl = new URL(step.url, baseParsed).toString();
             await assertSafeTargetUrl(targetUrl, securityOptions);
             expectedResult = `Navigate to ${sanitizeUrlForLog(targetUrl)} (HTTP < 400)`;
-            const response = await page.goto(targetUrl, {
+            let response = await page.goto(targetUrl, {
               waitUntil: "domcontentloaded",
               timeout: stepTimeoutMs,
             });
+            for (let retry = 0; retry < 2 && response?.status() === 429; retry++) {
+              const retryAfterSec = Number(response.headers()["retry-after"] ?? "3");
+              const delayMs = Math.min(6000, Math.max(2000, (Number.isFinite(retryAfterSec) ? retryAfterSec : 3) * 1000));
+              await page.waitForTimeout(delayMs);
+              response = await page.goto(targetUrl, {
+                waitUntil: "domcontentloaded",
+                timeout: stepTimeoutMs,
+              });
+            }
             if (ssrfViolation) {
               throw new SsrfBlockedError(ssrfViolation);
+            }
+            if (response?.status() === 429) {
+              throw new RateLimitError(
+                "Target server rate-limited requests (HTTP 429 Too Many Requests). Try waiting a few seconds before re-running.",
+              );
             }
             if (!response || response.status() >= 400) {
               throw new NavigationFailureError(

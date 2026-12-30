@@ -60,6 +60,8 @@ const maxConcurrentRuns = Math.max(1, Number(process.env.MAX_CONCURRENT_RUNS ?? 
 
 let shuttingDown = false;
 let activeRuns = 0;
+const lastHostRunAt = new Map<string, number>();
+const HOST_COOLDOWN_MS = 1800;
 
 function createServiceClient(): SupabaseClient {
   const url = process.env.SUPABASE_URL;
@@ -77,6 +79,18 @@ function createServiceClient(): SupabaseClient {
 async function processRun(supabase: SupabaseClient, run: ClaimedTestRunRow): Promise<void> {
   const securityOptions = getSecurityOptionsFromEnv();
   console.log(`[worker:${workerId}] Claimed run ${run.id} (${run.test_name_snapshot})`);
+
+  try {
+    const host = new URL(run.target_url_snapshot).host;
+    const last = lastHostRunAt.get(host) ?? 0;
+    const waitMs = HOST_COOLDOWN_MS - (Date.now() - last);
+    if (waitMs > 0) {
+      await new Promise((r) => setTimeout(r, waitMs));
+    }
+    lastHostRunAt.set(host, Date.now());
+  } catch {
+    // Ignore malformed URL here; executor/security validates next
+  }
 
   try {
     const result = await executeTestRun({

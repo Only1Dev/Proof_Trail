@@ -223,10 +223,17 @@ export async function scanLivePageElements(input: {
       await route.continue();
     });
 
-    await page.goto(parsedUrl.toString(), {
+    let navRes = await page.goto(parsedUrl.toString(), {
       waitUntil: "domcontentloaded",
       timeout: timeoutMs,
     });
+    if (navRes?.status() === 429) {
+      await page.waitForTimeout(3000);
+      navRes = await page.goto(parsedUrl.toString(), {
+        waitUntil: "domcontentloaded",
+        timeout: timeoutMs,
+      });
+    }
     await page.waitForLoadState("networkidle", { timeout: 2500 }).catch(() => {});
 
     const finalUrl = page.url();
@@ -235,12 +242,12 @@ export async function scanLivePageElements(input: {
     const rootSnap = await extractDomSnapshot(page);
     const rootSnippetSet = new Set(rootSnap.textSnippets);
 
-    // Explore up to 4 interactive buttons/links/cards and compute the exact post-click DOM diff
+    // Explore up to 2 primary buttons/links/cards without hammering server with reloads
     const exploredPaths: NonNullable<PageScanResult["exploredPaths"]> = [];
     const origin = new URL(finalUrl).origin;
     const candidateClicks = rootSnap.elements
       .filter((el) => (el.kind === "button" || el.kind === "link") && el.label.length >= 2)
-      .slice(0, 4);
+      .slice(0, 2);
 
     for (const candidate of candidateClicks) {
       try {
@@ -277,14 +284,15 @@ export async function scanLivePageElements(input: {
           elements: subSnap.elements.slice(0, 30),
         });
 
-        // Reset back to landing state before checking next candidate
-        if (afterUrl !== beforeUrl) {
-          await page.goto(beforeUrl, { waitUntil: "domcontentloaded", timeout: 5000 }).catch(() => {});
-          await page.waitForLoadState("networkidle", { timeout: 1500 }).catch(() => {});
-        } else if (subSnap.modalDetected) {
+        // Reset back cleanly: use Escape / history.back() first to avoid extra HTTP hits
+        if (subSnap.modalDetected) {
           await page.keyboard.press("Escape").catch(() => {});
           await page.waitForTimeout(150);
-          await page.goto(beforeUrl, { waitUntil: "domcontentloaded", timeout: 5000 }).catch(() => {});
+        } else if (afterUrl !== beforeUrl) {
+          await page.goBack({ waitUntil: "domcontentloaded", timeout: 4000 }).catch(async () => {
+            await page.goto(beforeUrl, { waitUntil: "domcontentloaded", timeout: 4000 }).catch(() => {});
+          });
+          await page.waitForLoadState("networkidle", { timeout: 1500 }).catch(() => {});
         }
       } catch {
         // Ignore non-navigating or transient click targets during exploration
