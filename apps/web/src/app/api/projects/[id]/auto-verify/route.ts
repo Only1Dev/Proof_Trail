@@ -138,6 +138,14 @@ async function fetchQuickPageContext(targetUrl: string): Promise<PageScanResult 
   }
 }
 
+function isBotChallengeScan(scan: PageScanResult | null): boolean {
+  if (!scan) return false;
+  const hay = `${scan.title ?? ""} ${(scan.textSnippets ?? []).slice(0, 6).join(" ")}`;
+  return /\b(just a moment|performing security verification|verify you are human|attention required! \| cloudflare|checking your browser)\b/i.test(
+    hay,
+  );
+}
+
 async function draftTestsWithGemini(input: {
   applicationUrl: string;
   claims: ClaimRow[];
@@ -723,7 +731,8 @@ export async function POST(
   const userId = auth.user.id;
 
   async function obtainScanResult(forceFresh: boolean): Promise<PageScanResult | null> {
-    let result = forceFresh ? null : ((latestScan?.result_json as PageScanResult | null) ?? null);
+    const existing = forceFresh ? null : ((latestScan?.result_json as PageScanResult | null) ?? null);
+    let result = isBotChallengeScan(existing) ? null : existing;
     if (!result) {
       const { data: activeScan } = await supabase
         .from("page_scans")

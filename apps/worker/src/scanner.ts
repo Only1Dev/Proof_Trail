@@ -240,6 +240,20 @@ export async function scanLivePageElements(input: {
     await assertSafeTargetUrl(finalUrl, input.securityOptions);
     const title = await page.title();
     const rootSnap = await extractDomSnapshot(page);
+
+    // Reject Cloudflare / anti-bot interstitial pages so we never generate fake tests
+    // from "Just a moment..." or the hostname heading on a security challenge screen.
+    const interstitialText = `${title} ${rootSnap.textSnippets.slice(0, 6).join(" ")}`;
+    if (
+      /\b(just a moment|performing security verification|verify you are human|attention required! \| cloudflare|checking your browser)\b/i.test(
+        interstitialText,
+      )
+    ) {
+      throw new Error(
+        `Target returned a bot-protection interstitial ("${title || "Security verification"}") instead of the real application UI. PROOFTRAIL does not bypass anti-bot challenges; retry later or verify a staging URL without bot protection.`,
+      );
+    }
+
     const rootSnippetSet = new Set(rootSnap.textSnippets);
 
     // Filter out noisy theme/utility/social toggles and prioritize real app navigation
