@@ -38,11 +38,11 @@ export function Footer() {
             GitHub
           </a>
           <a
-            href="mailto:shivam10327@gmail.com"
+            href="mailto:work.shivamaroraa@gmail.com"
             className="inline-flex items-center gap-1 text-amber-900 transition-colors hover:text-stone-950"
           >
             <Mail className="h-3.5 w-3.5" />
-            shivam10327@gmail.com
+            work.shivamaroraa@gmail.com
           </a>
         </div>
       </div>

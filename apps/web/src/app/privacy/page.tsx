@@ -63,10 +63,10 @@ export default function PrivacyPage() {
           You can delete projects, revoke CI tokens, or disable public report slugs directly in the
           dashboard. For account or data removal inquiries on the hosted demo, contact{" "}
           <a
-            href="mailto:shivam10327@gmail.com"
+            href="mailto:work.shivamaroraa@gmail.com"
             className="font-semibold text-amber-900 underline"
           >
-            shivam10327@gmail.com
+            work.shivamaroraa@gmail.com
           </a>
           .
         </p>

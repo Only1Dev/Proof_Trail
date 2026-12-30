@@ -95,10 +95,10 @@ export default function TermsPage() {
         <p className="text-sm text-stone-700">
           Questions, security disclosures, or takedown requests:{" "}
           <a
-            href="mailto:shivam10327@gmail.com"
+            href="mailto:work.shivamaroraa@gmail.com"
             className="font-semibold text-amber-900 underline"
           >
-            shivam10327@gmail.com
+            work.shivamaroraa@gmail.com
           </a>{" "}
           or via{" "}
           <a

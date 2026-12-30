@@ -155,8 +155,8 @@ npm run demo:local`}</code>
         </p>
         <p className="text-xs text-stone-500 pt-2">
           Maintainer contact:{" "}
-          <a href="mailto:shivam10327@gmail.com" className="underline text-amber-900">
-            shivam10327@gmail.com
+          <a href="mailto:work.shivamaroraa@gmail.com" className="underline text-amber-900">
+            work.shivamaroraa@gmail.com
           </a>{" "}
           &middot;{" "}
           <Link href="/terms" className="underline text-amber-900">
