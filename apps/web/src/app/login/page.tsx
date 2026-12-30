@@ -1,37 +1,78 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { createBrowserSupabase } from "@/lib/supabase/client";
 
 export default function LoginPage() {
-  const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [magicLoading, setMagicLoading] = useState(false);
+
+  function getSafeNextPath(): string {
+    if (typeof window === "undefined") return "/dashboard";
+    const next = new URLSearchParams(window.location.search).get("next");
+    return next && next.startsWith("/") && !next.startsWith("//") ? next : "/dashboard";
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    setInfo(null);
     setLoading(true);
     try {
       const supabase = createBrowserSupabase();
-      const { error: authErr } = await supabase.auth.signInWithPassword({
-        email,
+      const { data, error: authErr } = await supabase.auth.signInWithPassword({
+        email: email.trim(),
         password,
       });
       if (authErr) {
         setError(authErr.message);
         return;
       }
-      router.push("/dashboard");
-      router.refresh();
+      if (!data.session) {
+        setError("Unable to start session. Please confirm your email or try a magic link.");
+        return;
+      }
+      // Full navigation ensures middleware & Server Components receive the fresh auth cookies
+      window.location.assign(getSafeNextPath());
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to sign in.");
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handleMagicLink() {
+    setError(null);
+    setInfo(null);
+    if (!email.trim()) {
+      setError("Enter your email address first to receive a sign-in link.");
+      return;
+    }
+    setMagicLoading(true);
+    try {
+      const supabase = createBrowserSupabase();
+      const nextPath = encodeURIComponent(getSafeNextPath());
+      const { error: otpErr } = await supabase.auth.signInWithOtp({
+        email: email.trim(),
+        options: {
+          shouldCreateUser: false,
+          emailRedirectTo: `${window.location.origin}/auth/callback?next=${nextPath}`,
+        },
+      });
+      if (otpErr) {
+        setError(otpErr.message);
+        return;
+      }
+      setInfo("Sign-in link sent! Check your email inbox.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to send sign-in link.");
+    } finally {
+      setMagicLoading(false);
     }
   }
 
@@ -76,6 +117,11 @@ export default function LoginPage() {
             {error}
           </div>
         )}
+        {info && (
+          <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800">
+            {info}
+          </div>
+        )}
 
         <button
           type="submit"
@@ -83,6 +129,15 @@ export default function LoginPage() {
           className="w-full rounded-xl bg-stone-900 py-2.5 text-sm font-semibold text-amber-50 shadow-sm transition-all hover:bg-stone-800 disabled:opacity-60"
         >
           {loading ? "Signing in..." : "Sign in"}
+        </button>
+
+        <button
+          type="button"
+          disabled={magicLoading}
+          onClick={handleMagicLink}
+          className="w-full rounded-xl border border-[#dfd5c5] bg-[#faf7f2] py-2 text-xs font-semibold text-stone-800 transition-colors hover:bg-amber-50 disabled:opacity-60"
+        >
+          {magicLoading ? "Sending link..." : "Send one-click sign-in link to email"}
         </button>
       </form>
 

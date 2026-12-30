@@ -1,12 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { createBrowserSupabase } from "@/lib/supabase/client";
 
 export default function SignupPage() {
-  const router = useRouter();
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -22,19 +20,24 @@ export default function SignupPage() {
     try {
       const supabase = createBrowserSupabase();
       const { data, error: authErr } = await supabase.auth.signUp({
-        email,
+        email: email.trim(),
         password,
         options: {
-          data: { display_name: displayName || email.split("@")[0] },
+          emailRedirectTo: `${window.location.origin}/auth/callback`,
+          data: { display_name: displayName.trim() || email.split("@")[0] },
         },
       });
       if (authErr) {
         setError(authErr.message);
         return;
       }
+      // Supabase returns an empty identities array when email enumeration protection is on for an existing user
+      if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+        setError("An account with this email already exists. Please sign in instead.");
+        return;
+      }
       if (data.session) {
-        router.push("/dashboard");
-        router.refresh();
+        window.location.assign("/dashboard");
       } else {
         setInfo("Account created! Check your email inbox to confirm your address before signing in.");
       }
