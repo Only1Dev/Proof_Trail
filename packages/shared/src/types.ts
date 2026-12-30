@@ -222,4 +222,11 @@ export interface PageScanResult {
   elements: ScannedElement[];
   textSnippets: string[];
   links: Array<{ text: string; href: string }>;
+  exploredPaths?: Array<{
+    path: string;
+    title: string;
+    viaClickText?: string;
+    textSnippets: string[];
+    elements: ScannedElement[];
+  }>;
 }

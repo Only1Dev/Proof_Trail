@@ -286,10 +286,10 @@ export function TestBuilderClient({
         return;
       }
       if (nextMode === "role") onChange({ role: "button", name: "" });
-      if (nextMode === "label") onChange({ label: "" });
-      if (nextMode === "placeholder") onChange({ placeholder: "" });
-      if (nextMode === "text") onChange({ text: "" });
-      if (nextMode === "testId") onChange({ testId: "" });
+      if (nextMode === "label") onChange({ label: "Email" });
+      if (nextMode === "placeholder") onChange({ placeholder: "Search..." });
+      if (nextMode === "text") onChange({ text: "Continue" });
+      if (nextMode === "testId") onChange({ testId: "submit-btn" });
     };
 
     return (
@@ -424,9 +424,14 @@ export function TestBuilderClient({
     const validation = UpsertTestCaseSchema.safeParse(payload);
     if (!validation.success) {
       const firstIssue = validation.error.issues[0];
-      setError(
-        `${firstIssue?.path.join(".") || "Test"}: ${firstIssue?.message ?? "Invalid test definition"}`,
-      );
+      const pathStr = firstIssue?.path.join(".") || "Test";
+      if (pathStr.includes("target.")) {
+        setError(
+          `One of your steps is missing a locator value (enter text for ${pathStr.split(".").pop()} or choose "ARIA Role + Name").`,
+        );
+      } else {
+        setError(`${pathStr}: ${firstIssue?.message ?? "Invalid test definition"}`);
+      }
       return;
     }
 

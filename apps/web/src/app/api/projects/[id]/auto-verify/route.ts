@@ -146,17 +146,20 @@ async function draftTestsWithGemini(input: {
   if (!apiKey || input.claims.length === 0) return [];
 
   const systemInstruction = [
-    "You are a QA automation architect generating ONE independent Playwright JSON DSL test PER claim.",
+    "You are a QA automation architect generating ONE grounded Playwright JSON DSL test PER claim.",
     "Never output JavaScript or CSS selectors. Use ONLY these actions:",
     '- {"action":"navigate","url":"/relative-path"}',
     `- {"action":"click","target":{"role":"button|link|...","name":"..."}} (allowed roles: ${ALLOWED_ROLES.join(", ")})`,
     '- {"action":"fill","target":{"label":"..." OR "placeholder":"..."},"value":"..."}',
-    '- {"action":"assertText","target":{"role":"heading"} (optional),"value":"expected visible text"}',
+    '- {"action":"assertText","target":{"role":"heading"} (optional),"value":"exact observed substring"}',
     '- {"action":"assertUrl","value":"/"}',
     '- {"action":"assertVisible","target":{"role":"heading","name":"..."}}',
     '- {"action":"screenshot","label":"evidence"}',
-    "Every test MUST start with navigate, include at least one assertion testing that specific claim's expected behaviour, and end with screenshot.",
-    "Generate one test object per claimCode provided, even if you think a feature might fail — honest failures are valuable!",
+    "CRITICAL GROUNDING RULES (NO FALSE FAILURES):",
+    "1. Every test MUST start with navigate and end with screenshot.",
+    "2. ONLY use target names/labels and assertText strings that ACTUALLY APPEAR in scannedElements, visibleTextSnippets, or exploredPaths.",
+    "3. If a feature was reached in exploredPaths via viaClickText, first click that button/link, then assert text observed in that explored path's textSnippets.",
+    "4. NEVER invent or guess text that was not observed in the scan.",
   ].join("\n");
 
   const promptPayload = JSON.stringify(
@@ -170,7 +173,14 @@ async function draftTestsWithGemini(input: {
       scannedPageTitle: input.scan?.title ?? "",
       discoveredLinks: input.scan?.links?.slice(0, 12) ?? [],
       scannedElements: input.scan?.elements?.slice(0, 35) ?? [],
-      visibleTextSnippets: input.scan?.textSnippets?.slice(0, 12) ?? [],
+      visibleTextSnippets: input.scan?.textSnippets?.slice(0, 15) ?? [],
+      exploredPaths: (input.scan?.exploredPaths ?? []).map((p) => ({
+        path: p.path,
+        title: p.title,
+        viaClickText: p.viaClickText,
+        textSnippets: p.textSnippets.slice(0, 10),
+        elements: p.elements.slice(0, 15),
+      })),
     },
     null,
     2,
@@ -237,7 +247,35 @@ function buildFallbackTestForClaim(claim: ClaimRow, scan: PageScanResult | null)
     .split(/[^a-z0-9]+/)
     .filter((w) => w.length >= 4);
 
-  // Match any discovered link on the live site related to this claim
+  // Check explored inner pages first, then root page links/snippets
+  const exploredMatch = scan?.exploredPaths?.find((ep) => {
+    const hay = `${ep.title} ${ep.viaClickText ?? ""} ${ep.textSnippets.join(" ")}`.toLowerCase();
+    return keywords.some((k) => hay.includes(k));
+  });
+
+  if (exploredMatch) {
+    const observedText = exploredMatch.textSnippets.find((t) => t.trim().length >= 3);
+    const steps: TestStep[] = [{ action: "navigate", url: "/" }];
+    if (exploredMatch.viaClickText) {
+      steps.push({
+        action: "click",
+        target: { role: "button", name: exploredMatch.viaClickText },
+      });
+    }
+    steps.push(
+      observedText
+        ? { action: "assertText", value: observedText.slice(0, 60) }
+        : { action: "assertUrl", value: exploredMatch.path || "/" },
+    );
+    steps.push({ action: "screenshot", label: `${claim.code.toLowerCase()}-evidence` });
+    return {
+      name: `${claim.code}: ${claim.title.slice(0, 90)}`,
+      description: claim.expected_behaviour.slice(0, 350),
+      claimIds: [claim.id],
+      steps,
+    };
+  }
+
   const matchingLink = scan?.links?.find((l) => {
     const hay = `${l.text} ${l.href}`.toLowerCase();
     return keywords.some((k) => hay.includes(k));
@@ -248,16 +286,19 @@ function buildFallbackTestForClaim(claim: ClaimRow, scan: PageScanResult | null)
       ? matchingLink.href
       : "/";
 
-  const assertKeyword = keywords[0] ?? claim.title.split(/\s+/)[0] ?? "";
-  const firstSnippet = scan?.textSnippets?.find((t) => t.trim().length >= 3);
+  const observedRootSnippet =
+    scan?.textSnippets?.find((t) => {
+      const lower = t.toLowerCase();
+      return keywords.some((k) => lower.includes(k));
+    }) ?? scan?.textSnippets?.find((t) => t.trim().length >= 3);
 
   const steps: TestStep[] = [
     { action: "navigate", url: targetPath },
     matchingLink
       ? { action: "assertText", value: matchingLink.text.slice(0, 60) }
-      : firstSnippet && claim.code === "C1"
-        ? { action: "assertText", value: firstSnippet.slice(0, 60) }
-        : { action: "assertText", value: assertKeyword },
+      : observedRootSnippet
+        ? { action: "assertText", value: observedRootSnippet.slice(0, 60) }
+        : { action: "assertUrl", value: targetPath },
     { action: "screenshot", label: `${claim.code.toLowerCase()}-evidence` },
   ];
 
@@ -348,9 +389,55 @@ export async function POST(
   let createdTestsCount = 0;
 
   if (uncoveredClaims.length > 0) {
-    const scanResult =
-      ((latestScan?.result_json as PageScanResult | null) ?? null) ??
-      (await fetchQuickPageContext(appUrl));
+    let scanResult = (latestScan?.result_json as PageScanResult | null) ?? null;
+
+    // Wait briefly (up to 12s) for the worker's Chromium scan if one isn't completed yet
+    if (!scanResult) {
+      const { data: activeScan } = await auth.supabase
+        .from("page_scans")
+        .select("id, status")
+        .eq("project_id", projectId)
+        .in("status", ["queued", "running"])
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      let scanIdToWait = activeScan?.id ?? null;
+      if (!scanIdToWait) {
+        const { data: queued } = await auth.supabase
+          .from("page_scans")
+          .insert({
+            project_id: projectId,
+            requested_by: auth.user.id,
+            target_url: appUrl,
+            status: "queued",
+          })
+          .select("id")
+          .single();
+        scanIdToWait = queued?.id ?? null;
+      }
+
+      if (scanIdToWait) {
+        const deadline = Date.now() + 12000;
+        while (Date.now() < deadline) {
+          await new Promise((r) => setTimeout(r, 1200));
+          const { data: polled } = await auth.supabase
+            .from("page_scans")
+            .select("status, result_json")
+            .eq("id", scanIdToWait)
+            .maybeSingle();
+          if (polled?.status === "completed" && polled.result_json) {
+            scanResult = polled.result_json as PageScanResult;
+            break;
+          }
+          if (polled?.status === "failed") break;
+        }
+      }
+    }
+
+    if (!scanResult) {
+      scanResult = await fetchQuickPageContext(appUrl);
+    }
 
     const aiDrafts = await draftTestsWithGemini({
       applicationUrl: appUrl,
