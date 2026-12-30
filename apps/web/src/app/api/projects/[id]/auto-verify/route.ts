@@ -439,23 +439,44 @@ function discoverFeaturesFromScan(scan: PageScanResult | null, appUrl: string): 
     }
   }
 
-  // 3. Discovered modal / in-page interactive flows from Playwright click exploration
-  for (const ep of (scan.exploredPaths ?? []).slice(0, 1)) {
+  // 3. Discovered modal / in-page interactive flows (including depth-2 SPA flows like "Workspace → Tab")
+  for (const ep of (scan.exploredPaths ?? []).slice(0, 2)) {
     const appeared = (ep.appearedTextSnippets ?? []).find((t) => t.trim().length >= 3);
-    if (ep.viaClickText && appeared) {
-      features.push({
-        title: `"${ep.viaClickText.slice(0, 45)}" interactive flow responds`,
-        description: "Auto-discovered interactive button/modal workflow.",
-        expectedBehaviour: `Clicking "${ep.viaClickText}" reveals "${appeared.slice(0, 60)}".`,
-        priority: "medium",
-        steps: [
-          { action: "navigate", url: "/" },
-          { action: "click", target: { role: "button", name: ep.viaClickText } },
-          { action: "assertText", value: appeared.slice(0, 60) },
-          { action: "screenshot", label: "flow-evidence" },
-        ],
-      });
+    if (!ep.viaClickText || (!appeared && (!ep.path || ep.path === "/"))) continue;
+    const clickChain = ep.viaClickText
+      .split(" → ")
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .slice(0, 2);
+    if (clickChain.length === 0) continue;
+
+    const steps: TestStep[] = [
+      { action: "navigate", url: "/" },
+      ...clickChain.map((label) => ({
+        action: "click" as const,
+        target: { text: label },
+      })),
+    ];
+    if (appeared) {
+      steps.push({ action: "assertText", value: appeared.slice(0, 60) });
+    } else if (ep.path && ep.path !== "/") {
+      steps.push({ action: "assertUrl", value: ep.path });
     }
+    steps.push({
+      action: "screenshot",
+      label: `flow-${features.length + 1}`,
+    });
+
+    features.push({
+      title: `"${ep.viaClickText.slice(0, 48)}" flow works`,
+      description: `Auto-discovered interactive ${clickChain.length > 1 ? "multi-step SPA " : ""}workflow.`,
+      expectedBehaviour: appeared
+        ? `Interacting with "${ep.viaClickText}" reveals "${appeared.slice(0, 60)}".`
+        : `Interacting with "${ep.viaClickText}" navigates to ${ep.path}.`,
+      priority: "medium",
+      steps,
+    });
+    if (features.length >= 5) break;
   }
 
   // 4. Same-origin internal routes discovered on the page (up to 3 unique pages)

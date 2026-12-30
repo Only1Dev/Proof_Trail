@@ -242,12 +242,50 @@ export async function scanLivePageElements(input: {
     const rootSnap = await extractDomSnapshot(page);
     const rootSnippetSet = new Set(rootSnap.textSnippets);
 
-    // Explore up to 2 primary buttons/links/cards without hammering server with reloads
+    // Filter out noisy theme/utility/social toggles and prioritize real app navigation
+    const SKIP_CLICK_RE = /\b(snow|dark theme|light theme|theme|toggle|mute|sound|cookie|dismiss|close|github|twitter|linkedin|discord|instagram|youtube|facebook|mailto|tel)\b/i;
+    const isGoodCandidate = (el: ScannedElement) => {
+      if (el.kind !== "button" && el.kind !== "link") return false;
+      if (el.label.length < 2 || el.label.length > 60) return false;
+      if (SKIP_CLICK_RE.test(el.label)) return false;
+      return true;
+    };
+
+    // Explore up to 4 real buttons/links/cards in the same tab (no extra browser launches)
     const exploredPaths: NonNullable<PageScanResult["exploredPaths"]> = [];
+    const discoveredLinks = [...rootSnap.links];
+    const seenLinkHrefs = new Set(discoveredLinks.map((l) => l.href));
     const origin = new URL(finalUrl).origin;
-    const candidateClicks = rootSnap.elements
-      .filter((el) => (el.kind === "button" || el.kind === "link") && el.label.length >= 2)
-      .slice(0, 2);
+
+    const addUniqueLinks = (linksToAdd: Array<{ text: string; href: string }>) => {
+      for (const l of linksToAdd) {
+        if (!l.href || seenLinkHrefs.has(l.href) || discoveredLinks.length >= 35) continue;
+        seenLinkHrefs.add(l.href);
+        discoveredLinks.push(l);
+      }
+    };
+
+    const candidateClicks: ScannedElement[] = [];
+    const seenLabels = new Set<string>();
+    const pushCandidate = (el: ScannedElement) => {
+      const k = el.label.toLowerCase();
+      if (seenLabels.has(k) || candidateClicks.length >= 4) return;
+      seenLabels.add(k);
+      candidateClicks.push(el);
+    };
+
+    // Prioritize clickable cards/buttons (workspace entry / primary CTA) and internal links
+    for (const el of rootSnap.elements.filter((e) => e.kind === "button" && isGoodCandidate(e))) {
+      pushCandidate(el);
+      if (candidateClicks.length >= 2) break;
+    }
+    for (const el of rootSnap.elements.filter((e) => e.kind === "link" && isGoodCandidate(e))) {
+      pushCandidate(el);
+      if (candidateClicks.length >= 4) break;
+    }
+    for (const el of rootSnap.elements.filter(isGoodCandidate)) {
+      pushCandidate(el);
+    }
 
     for (const candidate of candidateClicks) {
       try {
@@ -258,8 +296,8 @@ export async function scanLivePageElements(input: {
           const role = candidate.kind === "link" ? "link" : "button";
           await page.getByRole(role, { name: candidate.label }).first().click({ timeout: 2500 });
         }
-        await page.waitForLoadState("networkidle", { timeout: 2000 }).catch(() => {});
-        await page.waitForTimeout(300);
+        await page.waitForLoadState("networkidle", { timeout: 2500 }).catch(() => {});
+        await page.waitForTimeout(350);
 
         const afterUrl = page.url();
         if (!afterUrl.startsWith(origin)) {
@@ -270,6 +308,8 @@ export async function scanLivePageElements(input: {
         const subSnap = await extractDomSnapshot(page);
         const subTitle = await page.title();
         const subPath = new URL(afterUrl).pathname;
+        addUniqueLinks(subSnap.links);
+
         const appearedTextSnippets = subSnap.modalDetected
           ? subSnap.textSnippets.slice(0, 12)
           : subSnap.textSnippets.filter((t) => !rootSnippetSet.has(t)).slice(0, 12);
@@ -284,6 +324,67 @@ export async function scanLivePageElements(input: {
           elements: subSnap.elements.slice(0, 30),
         });
 
+        // Depth-2 SPA exploration: if clicking entered a new screen/workspace
+        // (e.g. clicking an org card in BrandOS), inspect up to 2 newly revealed controls
+        const enteredNewScreen =
+          !subSnap.modalDetected && (afterUrl !== beforeUrl || appearedTextSnippets.length >= 2);
+        if (enteredNewScreen && exploredPaths.length < 6) {
+          const subSnippetSet = new Set([...rootSnippetSet, ...subSnap.textSnippets]);
+          const rootLabels = new Set(rootSnap.elements.map((e) => e.label.toLowerCase()));
+          const innerCandidates = subSnap.elements
+            .filter(
+              (el) =>
+                isGoodCandidate(el) &&
+                !rootLabels.has(el.label.toLowerCase()),
+            )
+            .slice(0, 2);
+
+          for (const inner of innerCandidates) {
+            try {
+              const innerBeforeUrl = page.url();
+              if (inner.target.text) {
+                await page.getByText(inner.target.text).first().click({ timeout: 2200 });
+              } else {
+                const role = inner.kind === "link" ? "link" : "button";
+                await page.getByRole(role, { name: inner.label }).first().click({ timeout: 2200 });
+              }
+              await page.waitForLoadState("networkidle", { timeout: 2000 }).catch(() => {});
+              await page.waitForTimeout(250);
+
+              const innerAfterUrl = page.url();
+              if (!innerAfterUrl.startsWith(origin)) {
+                await page.goto(innerBeforeUrl, { waitUntil: "domcontentloaded", timeout: 4000 }).catch(() => {});
+                continue;
+              }
+              const innerSnap = await extractDomSnapshot(page);
+              addUniqueLinks(innerSnap.links);
+              const innerAppeared = innerSnap.modalDetected
+                ? innerSnap.textSnippets.slice(0, 10)
+                : innerSnap.textSnippets.filter((t) => !subSnippetSet.has(t)).slice(0, 10);
+
+              if (innerAfterUrl !== innerBeforeUrl || innerAppeared.length > 0) {
+                exploredPaths.push({
+                  path: new URL(innerAfterUrl).pathname,
+                  title: await page.title(),
+                  viaClickText: `${candidate.label} → ${inner.label}`,
+                  modalDetected: innerSnap.modalDetected,
+                  appearedTextSnippets: innerAppeared,
+                  textSnippets: innerSnap.textSnippets.slice(0, 12),
+                  elements: innerSnap.elements.slice(0, 25),
+                });
+              }
+
+              if (innerSnap.modalDetected) {
+                await page.keyboard.press("Escape").catch(() => {});
+              } else if (innerAfterUrl !== innerBeforeUrl) {
+                await page.goBack({ waitUntil: "domcontentloaded", timeout: 3500 }).catch(() => {});
+              }
+            } catch {
+              // Skip unresponsive inner control
+            }
+          }
+        }
+
         // Reset back cleanly: use Escape / history.back() first to avoid extra HTTP hits
         if (subSnap.modalDetected) {
           await page.keyboard.press("Escape").catch(() => {});
@@ -293,6 +394,8 @@ export async function scanLivePageElements(input: {
             await page.goto(beforeUrl, { waitUntil: "domcontentloaded", timeout: 4000 }).catch(() => {});
           });
           await page.waitForLoadState("networkidle", { timeout: 1500 }).catch(() => {});
+        } else {
+          await page.keyboard.press("Escape").catch(() => {});
         }
       } catch {
         // Ignore non-navigating or transient click targets during exploration
@@ -306,7 +409,7 @@ export async function scanLivePageElements(input: {
       scannedAt: new Date().toISOString(),
       elements: rootSnap.elements,
       textSnippets: rootSnap.textSnippets,
-      links: rootSnap.links,
+      links: discoveredLinks,
       exploredPaths,
     };
   } finally {
