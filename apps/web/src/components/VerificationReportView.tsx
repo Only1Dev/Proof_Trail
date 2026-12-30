@@ -73,7 +73,21 @@ function deriveFindingsForRun(run: {
     });
   }
 
-  // 4. Rate limiting (HTTP 429)
+  // 4. Bot challenge / Cloudflare anti-bot gate
+  const hasBotChallenge = run.failedRequests.some((r) =>
+    /challenges\.cloudflare\.com|hcaptcha|recaptcha|turnstile/i.test(r.url),
+  );
+  if (hasBotChallenge) {
+    findings.push({
+      severity: "warning",
+      title: "Hosting Bot Protection / Challenge Detected (Cloudflare)",
+      detail:
+        "The target host triggered an automated bot challenge (e.g. Cloudflare Turnstile / challenge-platform) that blocks headless verification browsers.",
+      fix: "PROOFTRAIL cannot bypass anti-bot challenges or CAPTCHAs. Run verification against a staging/preview URL without bot gates, or allowlist your CI runner on your hosting provider.",
+    });
+  }
+
+  // 5. Rate limiting (HTTP 429)
   const has429 =
     errText.includes("429") || run.failedRequests.some((r) => r.status === 429);
   if (has429) {
@@ -122,17 +136,19 @@ export function VerificationReportView({
 }) {
   const { project, coverage, claims, recentVerificationRuns, limitationsNotice } = report;
 
-  // Aggregate developer diagnostics across all latest runs
+  // Aggregate developer diagnostics across UNIQUE latest runs (avoid double-counting multi-claim tests)
   let totalConsoleErrors = 0;
   let totalFailedRequests = 0;
   let totalDurationMs = 0;
   let executedTestsCount = 0;
+  const seenRunIds = new Set<string>();
   const globalFindingsMap = new Map<string, DiagnosticFinding>();
 
   for (const claim of claims) {
     for (const lt of claim.linkedTests) {
       const lr = lt.latestRun;
-      if (!lr) continue;
+      if (!lr || seenRunIds.has(lr.runId)) continue;
+      seenRunIds.add(lr.runId);
       executedTestsCount += 1;
       totalConsoleErrors += lr.consoleErrors.length;
       totalFailedRequests += lr.failedRequests.length;
