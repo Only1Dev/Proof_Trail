@@ -536,6 +536,145 @@ function discoverFeaturesFromScan(scan: PageScanResult | null, appUrl: string): 
   return features.slice(0, 5);
 }
 
+const SMART_DISCOVERY_SCHEMA = {
+  type: "object",
+  properties: {
+    appSummary: { type: "string" },
+    features: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          title: { type: "string" },
+          description: { type: "string" },
+          expectedBehaviour: { type: "string" },
+          priority: { type: "string", enum: ["high", "medium", "low"] },
+          steps: { type: "array", items: { type: "object" } },
+        },
+        required: ["title", "description", "expectedBehaviour", "priority", "steps"],
+      },
+    },
+  },
+  required: ["appSummary", "features"],
+};
+
+async function discoverClaimsAndTestsWithGemini(input: {
+  applicationUrl: string;
+  scan: PageScanResult | null;
+}): Promise<DiscoveredFeature[]> {
+  const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
+  if (!apiKey || !input.scan) return [];
+
+  const systemInstruction = [
+    "You are a senior QA engineer inspecting a live deployed web application WITHOUT prior explanation from the developer.",
+    "Step 1: Infer what the app ACTUALLY is from its title, headings, links, buttons, and explored flows (e.g., a showcase frontend for a Telegram bot, a SaaS dashboard, a study resource SPA, an event hub, etc.).",
+    "Step 2: Generate 3 to 5 clear, honest, web-verifiable functional claims that reflect what a user can actually do in THIS web app.",
+    "CRITICAL RULES:",
+    "1. NEVER invent marketing slogans, truncated fragments (like 'Zero' or 'Triple'), or backend/external-bot claims (like Telegram bot commands or UPI settlement) that cannot be tested in the browser.",
+    "2. If it is a showcase/landing frontend for an external bot or service, test what the WEB frontend actually provides (hero/value prop, navigation tabs/links, modals like Login/Sign Up, interactive demos/forms).",
+    "3. Write concise, human-readable claim titles (4-9 words each).",
+    "4. Every feature's `steps` MUST use ONLY these JSON DSL actions:",
+    '   - {"action":"navigate","url":"/"} (always start on "/" — for SPAs, click links from "/" instead of hard-loading subpaths so client-side routing works)',
+    `   - {"action":"click","target":{"role":"button|link","name":"..."}} OR {"action":"click","target":{"text":"..."}} (allowed roles: ${ALLOWED_ROLES.join(", ")})`,
+    '   - {"action":"fill","target":{"label":"..." OR "placeholder":"..."},"value":"..."}',
+    '   - {"action":"assertText","value":"exact stable text observed in scan"}',
+    '   - {"action":"assertUrl","value":"/path"}',
+    '   - {"action":"assertVisible","target":{"role":"button|link|heading","name":"..."}}',
+    '   - {"action":"screenshot","label":"evidence"}',
+    "5. ONLY reference elements, links, headings, and post-click text that literally appear in the scan data. NEVER invent URLs or text or assert timestamps/clocks.",
+    "6. End every test with a screenshot step and include at least one assertion step.",
+  ].join("\n");
+
+  const payload = JSON.stringify(
+    {
+      applicationUrl: input.applicationUrl,
+      title: input.scan.title,
+      headings: input.scan.elements
+        .filter((e) => e.kind === "heading")
+        .map((e) => e.label)
+        .slice(0, 12),
+      inputs: input.scan.elements
+        .filter((e) => e.kind === "input")
+        .map((e) => ({ label: e.label, target: e.target }))
+        .slice(0, 8),
+      buttons: input.scan.elements
+        .filter((e) => e.kind === "button")
+        .map((e) => ({ label: e.label, target: e.target }))
+        .slice(0, 15),
+      links: input.scan.links.slice(0, 18),
+      textSnippets: input.scan.textSnippets.slice(0, 14),
+      exploredFlows: (input.scan.exploredPaths ?? []).map((p) => ({
+        viaClickText: p.viaClickText,
+        path: p.path,
+        modalDetected: Boolean(p.modalDetected),
+        appearedTextSnippets: (p.appearedTextSnippets ?? []).slice(0, 10),
+        newElements: p.elements.slice(0, 15),
+      })),
+    },
+    null,
+    2,
+  );
+
+  try {
+    const ai = new GoogleGenAI({ apiKey });
+    const interaction = await ai.interactions.create({
+      model: "gemini-helium",
+      system_instruction: systemInstruction,
+      input: `Analyze this live web app scan and produce 3-5 realistic, testable web claims with grounded Playwright JSON DSL steps:\n${payload}`,
+      store: false,
+      response_format: {
+        type: "text",
+        mime_type: "application/json",
+        schema: SMART_DISCOVERY_SCHEMA,
+      },
+    });
+
+    const text = interaction.output_text?.trim();
+    if (!text) return [];
+    const parsed = JSON.parse(text) as { features?: Array<Record<string, unknown>> };
+    const results: DiscoveredFeature[] = [];
+
+    for (const raw of (parsed.features ?? []).slice(0, 5)) {
+      const rawSteps = Array.isArray(raw.steps) ? raw.steps : [];
+      const validSteps: TestStep[] = [];
+      for (const s of rawSteps.slice(0, 15)) {
+        const checked = TestStepSchema.safeParse(s);
+        if (checked.success) validSteps.push(checked.data);
+      }
+      if (validSteps.length === 0) continue;
+      if (!hasAtLeastOneAssertion(validSteps)) {
+        validSteps.push({ action: "assertUrl", value: "/" });
+      }
+
+      const title = typeof raw.title === "string" ? raw.title.trim().slice(0, 110) : "";
+      if (title.length < 4) continue;
+
+      const prio =
+        raw.priority === "high" || raw.priority === "medium" || raw.priority === "low"
+          ? raw.priority
+          : "medium";
+
+      results.push({
+        title,
+        description:
+          typeof raw.description === "string" && raw.description.trim()
+            ? raw.description.trim().slice(0, 350)
+            : "Auto-discovered verifiable web feature.",
+        expectedBehaviour:
+          typeof raw.expectedBehaviour === "string" && raw.expectedBehaviour.trim()
+            ? raw.expectedBehaviour.trim().slice(0, 350)
+            : "Feature behaves correctly under automated browser verification.",
+        priority: prio,
+        steps: validSteps,
+      });
+    }
+
+    return results;
+  } catch {
+    return [];
+  }
+}
+
 export async function POST(
   req: Request,
   context: { params: Promise<{ id: string }> },
@@ -650,11 +789,19 @@ export async function POST(
     }
   }
 
-  // URL-only project with no claims yet: auto-discover real functional claims & tests
-  // directly from the live Playwright scan (landing UI, inputs, modal flows, internal routes)
+  // URL-only project with no claims yet: use Gemini to understand what the app actually is
+  // and generate 3-5 realistic web-verifiable claims + grounded Playwright tests,
+  // falling back cleanly to deterministic scan discovery if Gemini is unavailable.
   if (claims.length === 0) {
     cachedScan = await obtainScanResult(regenerate);
-    const discovered = discoverFeaturesFromScan(cachedScan, appUrl);
+    const aiDiscovered = await discoverClaimsAndTestsWithGemini({
+      applicationUrl: appUrl,
+      scan: cachedScan,
+    });
+    const discovered =
+      aiDiscovered.length >= 2
+        ? aiDiscovered
+        : discoverFeaturesFromScan(cachedScan, appUrl);
 
     for (let i = 0; i < discovered.length; i++) {
       const feat = discovered[i];
