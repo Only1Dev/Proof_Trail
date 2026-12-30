@@ -493,13 +493,16 @@ function discoverFeaturesFromScan(scan: PageScanResult | null, appUrl: string): 
   for (const route of internalRoutes) {
     if (features.length >= 5) break;
     const label = route.text.slice(0, 50);
+    // Navigate via "/" + clicking the link so client-side SPAs (without server-side
+    // rewrite rules for direct deep links) are tested the exact same way a real user navigates.
     features.push({
       title: `${label} route (${route.path}) loads cleanly`,
       description: `Auto-discovered internal page route ${route.path}.`,
-      expectedBehaviour: `Navigating to ${route.path} returns HTTP < 400 and renders without runtime errors.`,
+      expectedBehaviour: `Clicking "${label}" navigates to ${route.path} and renders without runtime errors.`,
       priority: "medium",
       steps: [
-        { action: "navigate", url: route.path },
+        { action: "navigate", url: "/" },
+        { action: "click", target: { role: "link", name: route.text.slice(0, 80) } },
         { action: "assertUrl", value: route.path.split("?")[0] },
         { action: "screenshot", label: `route-${route.path.replace(/[^a-z0-9]/gi, "").slice(0, 18) || "page"}` },
       ],
