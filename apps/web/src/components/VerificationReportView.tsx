@@ -1,13 +1,117 @@
 import {
   AlertCircle,
+  AlertTriangle,
+  Clock,
   Download,
   ExternalLink,
   FileCode2,
+  Globe2,
+  Lightbulb,
   ShieldAlert,
   ShieldCheck,
+  Terminal,
+  Wrench,
 } from "lucide-react";
-import type { PublicReportPayload } from "@prooftrail/shared";
+import type {
+  ConsoleErrorEntry,
+  FailedRequestEntry,
+  PublicReportPayload,
+} from "@prooftrail/shared";
 import { ClaimStatusBadge, ErrorCategoryPill, RunStatusBadge } from "./StatusBadge";
+
+interface DiagnosticFinding {
+  severity: "critical" | "warning" | "info";
+  title: string;
+  detail: string;
+  fix: string;
+}
+
+function deriveFindingsForRun(run: {
+  errorSummary: string | null;
+  errorCategory: string;
+  consoleErrors: ConsoleErrorEntry[];
+  failedRequests: FailedRequestEntry[];
+}): DiagnosticFinding[] {
+  const findings: DiagnosticFinding[] = [];
+  const errText = (run.errorSummary ?? "").toLowerCase();
+  const consoleJoined = run.consoleErrors.map((e) => e.text).join("\n").toLowerCase();
+
+  // 1. Direct route HTTP 404 (classic SPA rewrite issue on Vercel/Netlify)
+  if (errText.includes("http 404")) {
+    findings.push({
+      severity: "critical",
+      title: "Direct Route Returned HTTP 404 (SPA Deep-Link / Refresh Bug)",
+      detail:
+        "This route may work when clicked in-app via client-side routing, but the server returns 404 on a direct visit or browser refresh.",
+      fix: 'For React/Vite SPAs on Vercel, add vercel.json at your repo root with: { "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }] }',
+    });
+  }
+
+  // 2. CORS blocked backend requests
+  if (consoleJoined.includes("cors") || consoleJoined.includes("access-control-allow-origin")) {
+    findings.push({
+      severity: "critical",
+      title: "CORS Policy Blocked Cross-Origin API Request",
+      detail:
+        "The browser blocked one or more API requests because the backend response is missing the Access-Control-Allow-Origin header.",
+      fix: "Configure your backend API CORS middleware to explicitly allow your deployed frontend origin (and handle OPTIONS preflight requests).",
+    });
+  }
+
+  // 3. Backend 5xx API failures
+  const server5xx = run.failedRequests.filter((r) => (r.status ?? 0) >= 500);
+  if (server5xx.length > 0 || /http 50\d/.test(errText)) {
+    const sample = Array.from(new Set(server5xx.map((r) => `${r.method} ${r.url} (${r.status})`))).slice(0, 3);
+    findings.push({
+      severity: "critical",
+      title: `Server Errors Detected (${server5xx.length || 1} HTTP 5xx response${server5xx.length === 1 ? "" : "s"})`,
+      detail:
+        sample.length > 0
+          ? `Failing endpoint(s): ${sample.join(" • ")}`
+          : run.errorSummary ?? "Target server returned a 5xx error.",
+      fix: "Check backend logs, environment variables, database connectivity, and free-tier cold-start status on your API host (e.g. Render/Railway).",
+    });
+  }
+
+  // 4. Rate limiting (HTTP 429)
+  const has429 =
+    errText.includes("429") || run.failedRequests.some((r) => r.status === 429);
+  if (has429) {
+    findings.push({
+      severity: "warning",
+      title: "Target Host Rate-Limited Requests (HTTP 429)",
+      detail:
+        "Automated checks triggered throttling from the target server or hosting provider.",
+      fix: "Add short-term caching/CDN rules, relax burst rate limits for read-only GET endpoints, or wait a few seconds before re-running.",
+    });
+  }
+
+  // 5. Missing assets or API 4xx (excluding 404 already noted on navigation and 429)
+  const other4xx = run.failedRequests.filter(
+    (r) => (r.status ?? 0) >= 400 && (r.status ?? 0) < 500 && r.status !== 429,
+  );
+  if (other4xx.length > 0 && !errText.includes("http 404")) {
+    const sample = Array.from(new Set(other4xx.map((r) => `${r.method} ${r.url} (${r.status})`))).slice(0, 3);
+    findings.push({
+      severity: "warning",
+      title: `Client / Resource 4xx Errors (${other4xx.length})`,
+      detail: `Failed request(s): ${sample.join(" • ")}`,
+      fix: "Verify API route paths, auth tokens, and static asset URLs in production builds.",
+    });
+  }
+
+  // 6. Assertion / selector mismatch
+  if (run.errorCategory === "assertion_failed" || run.errorCategory === "element_not_found") {
+    findings.push({
+      severity: "info",
+      title: "UI Expectation Did Not Match Live Page",
+      detail: run.errorSummary ?? "Expected element or text was not visible within the timeout.",
+      fix: "Verify whether copy/labels changed, the element renders lazily after an API call, or it requires clicking a tab/modal first. Add semantic ARIA labels or data-testid attributes for stable tests.",
+    });
+  }
+
+  return findings;
+}
 
 export function VerificationReportView({
   report,
@@ -17,6 +121,30 @@ export function VerificationReportView({
   isPublicView: boolean;
 }) {
   const { project, coverage, claims, recentVerificationRuns, limitationsNotice } = report;
+
+  // Aggregate developer diagnostics across all latest runs
+  let totalConsoleErrors = 0;
+  let totalFailedRequests = 0;
+  let totalDurationMs = 0;
+  let executedTestsCount = 0;
+  const globalFindingsMap = new Map<string, DiagnosticFinding>();
+
+  for (const claim of claims) {
+    for (const lt of claim.linkedTests) {
+      const lr = lt.latestRun;
+      if (!lr) continue;
+      executedTestsCount += 1;
+      totalConsoleErrors += lr.consoleErrors.length;
+      totalFailedRequests += lr.failedRequests.length;
+      totalDurationMs += lr.stepResults.reduce((sum, s) => sum + (s.durationMs || 0), 0);
+      for (const f of deriveFindingsForRun(lr)) {
+        if (!globalFindingsMap.has(f.title)) {
+          globalFindingsMap.set(f.title, f);
+        }
+      }
+    }
+  }
+  const globalFindings = Array.from(globalFindingsMap.values());
 
   return (
     <div className="space-y-8">
@@ -96,7 +224,92 @@ export function VerificationReportView({
             </div>
           </div>
         </div>
+
+        {/* Runtime Health Strip */}
+        {executedTestsCount > 0 && (
+          <div className="mt-4 grid gap-3 sm:grid-cols-3">
+            <div className="flex items-center gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5">
+              <Terminal
+                className={`h-4 w-4 shrink-0 ${totalConsoleErrors > 0 ? "text-rose-600" : "text-emerald-600"}`}
+              />
+              <div className="text-xs">
+                <div className="font-semibold text-slate-900">
+                  {totalConsoleErrors} Console Error{totalConsoleErrors === 1 ? "" : "s"}
+                </div>
+                <div className="text-slate-500">Captured in browser runtime</div>
+              </div>
+            </div>
+            <div className="flex items-center gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5">
+              <Globe2
+                className={`h-4 w-4 shrink-0 ${totalFailedRequests > 0 ? "text-rose-600" : "text-emerald-600"}`}
+              />
+              <div className="text-xs">
+                <div className="font-semibold text-slate-900">
+                  {totalFailedRequests} Failed Network Request{totalFailedRequests === 1 ? "" : "s"}
+                </div>
+                <div className="text-slate-500">HTTP 4xx/5xx &amp; CORS errors</div>
+              </div>
+            </div>
+            <div className="flex items-center gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5">
+              <Clock className="h-4 w-4 shrink-0 text-slate-600" />
+              <div className="text-xs">
+                <div className="font-semibold text-slate-900">
+                  {(totalDurationMs / 1000).toFixed(2)}s Total Step Time
+                </div>
+                <div className="text-slate-500">
+                  Across {executedTestsCount} executed test{executedTestsCount === 1 ? "" : "s"}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
       </section>
+
+      {/* Developer Diagnostics & Actionable Fixes */}
+      {globalFindings.length > 0 && (
+        <section className="rounded-2xl border border-amber-200 bg-amber-50/70 p-6 shadow-sm">
+          <div className="flex items-center gap-2 text-amber-900">
+            <Wrench className="h-5 w-5" />
+            <h2 className="text-base font-bold">
+              Developer Diagnostics &amp; Recommended Fixes ({globalFindings.length})
+            </h2>
+          </div>
+          <p className="mt-1 text-xs text-amber-800">
+            Actionable engineering notes derived directly from observed HTTP statuses, console
+            logs, and failed assertions in this report.
+          </p>
+          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            {globalFindings.map((finding, idx) => (
+              <div
+                key={idx}
+                className="rounded-xl border border-amber-200/80 bg-white p-4 shadow-sm"
+              >
+                <div className="flex items-start gap-2">
+                  <AlertTriangle
+                    className={`mt-0.5 h-4 w-4 shrink-0 ${
+                      finding.severity === "critical"
+                        ? "text-rose-600"
+                        : finding.severity === "warning"
+                          ? "text-amber-600"
+                          : "text-blue-600"
+                    }`}
+                  />
+                  <div className="min-w-0 space-y-1.5 text-xs">
+                    <div className="font-bold text-slate-900">{finding.title}</div>
+                    <p className="break-words text-slate-600">{finding.detail}</p>
+                    <div className="flex items-start gap-1.5 rounded-lg bg-slate-50 p-2 text-slate-700">
+                      <Lightbulb className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+                      <span className="break-words">
+                        <strong>Suggested fix:</strong> {finding.fix}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Claim-by-Claim Verification Matrix */}
       <section className="space-y-4">
@@ -198,6 +411,7 @@ export function VerificationReportView({
                                     <th className="px-3 py-2">Action</th>
                                     <th className="px-3 py-2">Expected</th>
                                     <th className="px-3 py-2">Observed</th>
+                                    <th className="px-3 py-2 text-right">Time</th>
                                     <th className="px-3 py-2">Status</th>
                                   </tr>
                                 </thead>
@@ -213,6 +427,9 @@ export function VerificationReportView({
                                       </td>
                                       <td className="px-3 py-2 text-slate-700">
                                         {step.actualResult}
+                                      </td>
+                                      <td className="px-3 py-2 text-right font-mono text-[11px] text-slate-500">
+                                        {step.durationMs}ms
                                       </td>
                                       <td className="px-3 py-2">
                                         <span
@@ -233,6 +450,65 @@ export function VerificationReportView({
                               </table>
                             </div>
                           )}
+
+                          {/* Per-Test Console Errors & Failed Network Requests */}
+                          {(lt.latestRun.consoleErrors.length > 0 ||
+                            lt.latestRun.failedRequests.length > 0) && (
+                            <div className="grid gap-3 sm:grid-cols-2">
+                              {lt.latestRun.consoleErrors.length > 0 && (
+                                <div className="rounded-lg border border-rose-200 bg-rose-50/70 p-3">
+                                  <div className="flex items-center gap-1.5 text-xs font-semibold text-rose-900">
+                                    <Terminal className="h-3.5 w-3.5" />
+                                    Console Errors ({lt.latestRun.consoleErrors.length})
+                                  </div>
+                                  <ul className="mt-2 max-h-40 space-y-1.5 overflow-y-auto font-mono text-[11px] text-rose-800">
+                                    {lt.latestRun.consoleErrors.slice(0, 10).map((ce, idx) => (
+                                      <li
+                                        key={idx}
+                                        className="break-words rounded bg-white/80 px-2 py-1"
+                                      >
+                                        {ce.text}
+                                      </li>
+                                    ))}
+                                  </ul>
+                                </div>
+                              )}
+                              {lt.latestRun.failedRequests.length > 0 && (
+                                <div className="rounded-lg border border-rose-200 bg-rose-50/70 p-3">
+                                  <div className="flex items-center gap-1.5 text-xs font-semibold text-rose-900">
+                                    <Globe2 className="h-3.5 w-3.5" />
+                                    Failed Network Requests ({lt.latestRun.failedRequests.length})
+                                  </div>
+                                  <ul className="mt-2 max-h-40 space-y-1.5 overflow-y-auto font-mono text-[11px] text-rose-800">
+                                    {lt.latestRun.failedRequests.slice(0, 10).map((fr, idx) => (
+                                      <li
+                                        key={idx}
+                                        className="break-all rounded bg-white/80 px-2 py-1"
+                                      >
+                                        <span className="font-bold">{fr.method}</span> {fr.url}{" "}
+                                        <span className="font-bold text-rose-950">
+                                          → {fr.status ? `HTTP ${fr.status}` : fr.reason || "FAILED"}
+                                        </span>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          {/* Per-Test Actionable Fix Note */}
+                          {deriveFindingsForRun(lt.latestRun).map((f, fIdx) => (
+                            <div
+                              key={fIdx}
+                              className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-950"
+                            >
+                              <Lightbulb className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                              <div className="break-words">
+                                <strong>How to fix ({f.title}):</strong> {f.fix}
+                              </div>
+                            </div>
+                          ))}
 
                           {/* Evidence Gallery (Screenshots + Traces) */}
                           {lt.latestRun.evidence.length > 0 && (
