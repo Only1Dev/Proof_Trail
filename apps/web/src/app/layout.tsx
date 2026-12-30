@@ -3,6 +3,7 @@ import "./globals.css";
 import { CosmicSplash } from "@/components/CosmicSplash";
 import { Footer } from "@/components/Footer";
 import { Navbar } from "@/components/Navbar";
+import { PageTransition } from "@/components/PageTransition";
 import { StarlightBackdrop } from "@/components/StarlightBackdrop";
 
 export const metadata: Metadata = {
@@ -22,8 +23,8 @@ export default function RootLayout({
         <CosmicSplash />
         <StarlightBackdrop />
         <Navbar />
-        <main className="animate-fade-up mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-6">
-          {children}
+        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-6">
+          <PageTransition>{children}</PageTransition>
         </main>
         <Footer />
       </body>

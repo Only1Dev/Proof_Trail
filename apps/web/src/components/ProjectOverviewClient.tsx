@@ -185,6 +185,7 @@ export function ProjectOverviewClient({
   }
 
   const { project, coverage, claims } = payload;
+  const uncoveredClaimsCount = claims.filter((c) => c.linkedTests.length === 0).length;
 
   return (
     <div className="space-y-8">
@@ -245,7 +246,7 @@ export function ProjectOverviewClient({
             <Plus className="h-3.5 w-3.5" />
             New Test
           </Link>
-          {tests.length === 0 && project.applicationUrl ? (
+          {(tests.length === 0 || uncoveredClaimsCount > 0) && project.applicationUrl ? (
             <button
               type="button"
               disabled={busyAction !== null}
@@ -253,7 +254,11 @@ export function ProjectOverviewClient({
               className="inline-flex items-center gap-1.5 rounded-lg bg-stone-900 px-4 py-2 text-xs font-semibold text-amber-50 hover:bg-stone-800 disabled:opacity-50"
             >
               <Play className="h-3.5 w-3.5" />
-              {busyAction === "auto-verify" ? "Generating & Starting..." : "Auto-Verify Now"}
+              {busyAction === "auto-verify"
+                ? "Generating & Running All..."
+                : uncoveredClaimsCount > 0 && tests.length > 0
+                  ? `Auto-Verify All (${uncoveredClaimsCount} Untested)`
+                  : "Auto-Verify All Claims"}
             </button>
           ) : (
             <button
@@ -269,14 +274,16 @@ export function ProjectOverviewClient({
         </div>
       </div>
 
-      {tests.length === 0 && project.applicationUrl && (
+      {(tests.length === 0 || uncoveredClaimsCount > 0) && project.applicationUrl && (
         <div className="ivory-card flex flex-wrap items-center justify-between gap-4 p-5">
           <div>
             <h2 className="text-sm font-bold text-stone-900">
-              Ready to test <span className="font-mono">{project.applicationUrl}</span>
+              {uncoveredClaimsCount > 0 && tests.length > 0
+                ? `${uncoveredClaimsCount} claim(s) still have no tests linked`
+                : `Ready to test ${project.applicationUrl}`}
             </h2>
             <p className="mt-0.5 text-xs text-stone-600">
-              No secret tokens or YAML needed. Click once to auto-generate Playwright tests for your claims and start verification immediately.
+              Generates independent Playwright tests for every untested claim and runs them all — failures are recorded in the report without stopping other checks.
             </p>
           </div>
           <button
@@ -286,7 +293,7 @@ export function ProjectOverviewClient({
             className="inline-flex items-center gap-2 rounded-xl bg-stone-900 px-4 py-2 text-xs font-semibold text-amber-50 shadow-sm transition-all hover:bg-stone-800 disabled:opacity-50"
           >
             <Sparkles className="h-3.5 w-3.5 text-amber-400" />
-            {busyAction === "auto-verify" ? "Generating & Running..." : "1-Click Auto-Verify"}
+            {busyAction === "auto-verify" ? "Generating & Running..." : "1-Click Auto-Verify All"}
           </button>
         </div>
       )}

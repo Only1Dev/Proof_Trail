@@ -4,7 +4,9 @@ import {
   ALLOWED_ROLES,
   TestStepSchema,
   hasAtLeastOneAssertion,
+  validateUrlSyntaxAndHost,
   type PageScanResult,
+  type ScannedElement,
   type TestStep,
 } from "@prooftrail/shared";
 import { ensureProjectOwner, jsonError, requireAuthenticatedUser } from "@/lib/api-helpers";
@@ -21,15 +23,22 @@ const AUTO_DRAFT_SCHEMA = {
         properties: {
           name: { type: "string" },
           description: { type: "string" },
-          claimCodes: { type: "array", items: { type: "string" } },
+          claimCode: { type: "string" },
           steps: { type: "array", items: { type: "object" } },
         },
-        required: ["name", "steps"],
+        required: ["name", "claimCode", "steps"],
       },
     },
   },
   required: ["tests"],
 };
+
+interface ClaimRow {
+  id: string;
+  code: string;
+  title: string;
+  expected_behaviour: string;
+}
 
 interface GeneratedTestDraft {
   name: string;
@@ -38,16 +47,106 @@ interface GeneratedTestDraft {
   steps: TestStep[];
 }
 
+function stripTags(html: string): string {
+  return html
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Fast SSRF-checked HTML probe used when the async Playwright page_scans job
+ * hasn't finished yet, so auto-verify always has real routes, buttons, and headings.
+ */
+async function fetchQuickPageContext(targetUrl: string): Promise<PageScanResult | null> {
+  const allowLocal = process.env.ALLOW_LOCAL_TARGETS === "true";
+  const check = validateUrlSyntaxAndHost(targetUrl, { allowLocalTargets: allowLocal });
+  if (!check.allowed) return null;
+
+  try {
+    const res = await fetch(targetUrl, {
+      redirect: "manual",
+      signal: AbortSignal.timeout(3000),
+      headers: { "User-Agent": "ProofTrail-Verifier/1.0" },
+    });
+    if (!res.ok) return null;
+    const html = (await res.text()).slice(0, 120_000);
+
+    const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    const title = titleMatch ? stripTags(titleMatch[1]).slice(0, 120) : "";
+
+    const elements: ScannedElement[] = [];
+    const textSnippets: string[] = [];
+    const links: Array<{ text: string; href: string }> = [];
+
+    for (const m of html.matchAll(/<h[1-3][^>]*>([\s\S]*?)<\/h[1-3]>/gi)) {
+      const txt = stripTags(m[1]).slice(0, 100);
+      if (txt) {
+        textSnippets.push(txt);
+        elements.push({
+          kind: "heading",
+          label: txt,
+          suggestedAction: "assertText",
+          target: { role: "heading", name: txt },
+        });
+      }
+      if (textSnippets.length >= 10) break;
+    }
+
+    for (const m of html.matchAll(/<button[^>]*>([\s\S]*?)<\/button>/gi)) {
+      const txt = stripTags(m[1]).slice(0, 80);
+      if (txt) {
+        elements.push({
+          kind: "button",
+          label: txt,
+          suggestedAction: "click",
+          target: { role: "button", name: txt },
+        });
+      }
+      if (elements.length >= 30) break;
+    }
+
+    for (const m of html.matchAll(/<a[^>]+href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
+      const href = m[1].trim();
+      const txt = stripTags(m[2]).slice(0, 80);
+      if (txt && href && !href.startsWith("javascript:") && !href.startsWith("#")) {
+        links.push({ text: txt, href: href.slice(0, 160) });
+        elements.push({
+          kind: "link",
+          label: txt,
+          suggestedAction: "click",
+          target: { role: "link", name: txt },
+        });
+      }
+      if (links.length >= 15) break;
+    }
+
+    return {
+      url: targetUrl,
+      finalUrl: targetUrl,
+      title,
+      scannedAt: new Date().toISOString(),
+      elements: elements.slice(0, 45),
+      textSnippets: textSnippets.slice(0, 15),
+      links,
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function draftTestsWithGemini(input: {
   applicationUrl: string;
-  claims: Array<{ id: string; code: string; title: string; expected_behaviour: string }>;
+  claims: ClaimRow[];
   scan: PageScanResult | null;
 }): Promise<GeneratedTestDraft[]> {
   const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
   if (!apiKey || input.claims.length === 0) return [];
 
   const systemInstruction = [
-    "You are a QA automation architect generating 1 to 3 concise, reliable Playwright JSON DSL tests for PROOFTRAIL.",
+    "You are a QA automation architect generating ONE independent Playwright JSON DSL test PER claim.",
     "Never output JavaScript or CSS selectors. Use ONLY these actions:",
     '- {"action":"navigate","url":"/relative-path"}',
     `- {"action":"click","target":{"role":"button|link|...","name":"..."}} (allowed roles: ${ALLOWED_ROLES.join(", ")})`,
@@ -55,20 +154,21 @@ async function draftTestsWithGemini(input: {
     '- {"action":"assertText","target":{"role":"heading"} (optional),"value":"expected visible text"}',
     '- {"action":"assertUrl","value":"/"}',
     '- {"action":"assertVisible","target":{"role":"heading","name":"..."}}',
-    '- {"action":"screenshot","label":"auto-evidence"}',
-    "Every test MUST start with navigate and include at least one assertion + a screenshot step.",
-    "If scannedElements are provided, prefer ONLY exact labels/names/roles from scannedElements so tests succeed reliably.",
+    '- {"action":"screenshot","label":"evidence"}',
+    "Every test MUST start with navigate, include at least one assertion testing that specific claim's expected behaviour, and end with screenshot.",
+    "Generate one test object per claimCode provided, even if you think a feature might fail — honest failures are valuable!",
   ].join("\n");
 
   const promptPayload = JSON.stringify(
     {
       applicationUrl: input.applicationUrl,
-      claims: input.claims.slice(0, 6).map((c) => ({
-        code: c.code,
+      claims: input.claims.slice(0, 8).map((c) => ({
+        claimCode: c.code,
         title: c.title,
         expectedBehaviour: c.expected_behaviour,
       })),
       scannedPageTitle: input.scan?.title ?? "",
+      discoveredLinks: input.scan?.links?.slice(0, 12) ?? [],
       scannedElements: input.scan?.elements?.slice(0, 35) ?? [],
       visibleTextSnippets: input.scan?.textSnippets?.slice(0, 12) ?? [],
     },
@@ -81,7 +181,7 @@ async function draftTestsWithGemini(input: {
     const interaction = await ai.interactions.create({
       model: "gemini-helium",
       system_instruction: systemInstruction,
-      input: `Generate 1 to 3 deterministic JSON tests covering the top claims:\n${promptPayload}`,
+      input: `Generate 1 independent JSON test for EACH claimCode listed:\n${promptPayload}`,
       store: false,
       response_format: {
         type: "text",
@@ -96,7 +196,7 @@ async function draftTestsWithGemini(input: {
     const claimByCode = new Map(input.claims.map((c) => [c.code.toUpperCase(), c.id]));
 
     const drafts: GeneratedTestDraft[] = [];
-    for (const rawTest of (parsed.tests ?? []).slice(0, 3)) {
+    for (const rawTest of (parsed.tests ?? []).slice(0, 8)) {
       const rawSteps = Array.isArray(rawTest.steps) ? rawTest.steps : [];
       const validSteps: TestStep[] = [];
       for (const s of rawSteps.slice(0, 20)) {
@@ -108,23 +208,20 @@ async function draftTestsWithGemini(input: {
         validSteps.push({ action: "assertUrl", value: "/" });
       }
 
-      const codes = Array.isArray(rawTest.claimCodes)
-        ? rawTest.claimCodes.map((x) => String(x).toUpperCase())
-        : [];
-      const matchedIds = codes
-        .map((code) => claimByCode.get(code))
-        .filter((id): id is string => Boolean(id));
+      const code = String(rawTest.claimCode ?? "").trim().toUpperCase();
+      const matchedId = claimByCode.get(code);
+      if (!matchedId) continue;
 
       drafts.push({
         name:
           typeof rawTest.name === "string" && rawTest.name.trim().length >= 2
             ? rawTest.name.trim().slice(0, 110)
-            : `Auto Test ${drafts.length + 1}`,
+            : `${code}: Automated Verification`,
         description:
           typeof rawTest.description === "string"
             ? rawTest.description.trim().slice(0, 400)
-            : "Auto-generated Playwright verification flow.",
-        claimIds: matchedIds.length > 0 ? matchedIds : [input.claims[0].id],
+            : `Automated verification for ${code}.`,
+        claimIds: [matchedId],
         steps: validSteps,
       });
     }
@@ -132,6 +229,44 @@ async function draftTestsWithGemini(input: {
   } catch {
     return [];
   }
+}
+
+function buildFallbackTestForClaim(claim: ClaimRow, scan: PageScanResult | null): GeneratedTestDraft {
+  const keywords = `${claim.title} ${claim.expected_behaviour}`
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 4);
+
+  // Match any discovered link on the live site related to this claim
+  const matchingLink = scan?.links?.find((l) => {
+    const hay = `${l.text} ${l.href}`.toLowerCase();
+    return keywords.some((k) => hay.includes(k));
+  });
+
+  const targetPath =
+    matchingLink?.href && matchingLink.href.startsWith("/") && !matchingLink.href.startsWith("//")
+      ? matchingLink.href
+      : "/";
+
+  const assertKeyword = keywords[0] ?? claim.title.split(/\s+/)[0] ?? "";
+  const firstSnippet = scan?.textSnippets?.find((t) => t.trim().length >= 3);
+
+  const steps: TestStep[] = [
+    { action: "navigate", url: targetPath },
+    matchingLink
+      ? { action: "assertText", value: matchingLink.text.slice(0, 60) }
+      : firstSnippet && claim.code === "C1"
+        ? { action: "assertText", value: firstSnippet.slice(0, 60) }
+        : { action: "assertText", value: assertKeyword },
+    { action: "screenshot", label: `${claim.code.toLowerCase()}-evidence` },
+  ];
+
+  return {
+    name: `${claim.code}: ${claim.title.slice(0, 90)}`,
+    description: claim.expected_behaviour.slice(0, 350),
+    claimIds: [claim.id],
+    steps,
+  };
 }
 
 export async function POST(
@@ -175,7 +310,7 @@ export async function POST(
         .maybeSingle(),
     ]);
 
-  let claims = existingClaims ?? [];
+  let claims = (existingClaims ?? []) as ClaimRow[];
   if (claims.length === 0) {
     const { data: createdClaim } = await auth.supabase
       .from("claims")
@@ -189,40 +324,48 @@ export async function POST(
       })
       .select("id, code, title, expected_behaviour")
       .single();
-    if (createdClaim) claims = [createdClaim];
+    if (createdClaim) claims = [createdClaim as ClaimRow];
   }
+
+  // Find which claims currently have ZERO enabled linked tests
+  const claimIds = claims.map((c) => c.id);
+  const { data: existingLinks } =
+    claimIds.length > 0
+      ? await auth.supabase
+          .from("claim_test_links")
+          .select("claim_id, test_case_id")
+          .in("claim_id", claimIds)
+      : { data: [] };
+
+  const enabledTestSet = new Set((existingTests ?? []).map((t) => t.id));
+  const coveredClaimIds = new Set(
+    (existingLinks ?? [])
+      .filter((l) => enabledTestSet.has(l.test_case_id))
+      .map((l) => l.claim_id),
+  );
+  const uncoveredClaims = claims.filter((c) => !coveredClaimIds.has(c.id));
 
   let createdTestsCount = 0;
 
-  if ((existingTests ?? []).length === 0 && claims.length > 0) {
-    const scanResult = (latestScan?.result_json as PageScanResult | null) ?? null;
-    let drafts = await draftTestsWithGemini({
+  if (uncoveredClaims.length > 0) {
+    const scanResult =
+      ((latestScan?.result_json as PageScanResult | null) ?? null) ??
+      (await fetchQuickPageContext(appUrl));
+
+    const aiDrafts = await draftTestsWithGemini({
       applicationUrl: appUrl,
-      claims,
+      claims: uncoveredClaims,
       scan: scanResult,
     });
 
-    // Deterministic zero-AI fallback if Gemini is unavailable or produced no drafts
-    if (drafts.length === 0) {
-      const firstText = scanResult?.textSnippets?.find((t) => t.trim().length >= 3);
-      const smokeSteps: TestStep[] = [
-        { action: "navigate", url: "/" },
-        firstText
-          ? { action: "assertText", value: firstText.slice(0, 80) }
-          : { action: "assertUrl", value: "/" },
-        { action: "screenshot", label: "landing-evidence" },
-      ];
-      drafts = [
-        {
-          name: "Core UI & Landing Verification",
-          description: "Auto-generated smoke verification against the live deployed URL.",
-          claimIds: [claims[0].id],
-          steps: smokeSteps,
-        },
-      ];
-    }
+    const aiCoveredIds = new Set(aiDrafts.flatMap((d) => d.claimIds));
+    const missingAfterAi = uncoveredClaims
+      .filter((c) => !aiCoveredIds.has(c.id))
+      .map((c) => buildFallbackTestForClaim(c, scanResult));
 
-    for (const draft of drafts) {
+    const allNewDrafts = [...aiDrafts, ...missingAfterAi];
+
+    for (const draft of allNewDrafts) {
       const sha = hashStepsCanonical(draft.steps);
       const { data: tc } = await auth.supabase
         .from("test_cases")
