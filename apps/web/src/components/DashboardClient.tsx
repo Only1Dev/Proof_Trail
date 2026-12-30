@@ -64,7 +64,8 @@ export function DashboardClient({
         setError(data.error ?? "Failed to create project.");
         return;
       }
-      router.push(`/projects/${data.project.id}`);
+      const autoFlag = data.project.application_url ? "?auto=1" : "";
+      router.push(`/projects/${data.project.id}${autoFlag}`);
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Request failed.");

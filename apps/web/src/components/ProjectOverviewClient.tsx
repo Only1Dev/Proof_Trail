@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Check,
   Copy,
@@ -60,8 +60,46 @@ export function ProjectOverviewClient({
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const autoTriggeredRef = useRef(false);
 
   const shareUrl = publicSlug ? `${appBaseUrl}/report/${publicSlug}` : null;
+
+  async function handleAutoVerify() {
+    setError(null);
+    setMessage(null);
+    setBusyAction("auto-verify");
+    try {
+      const res = await fetch(`/api/projects/${projectId}/auto-verify`, { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error ?? "Auto-verification could not start.");
+        return;
+      }
+      if (Array.isArray(data.testRunIds) && data.testRunIds.length === 1) {
+        router.push(`/projects/${projectId}/runs/${data.testRunIds[0]}`);
+        return;
+      }
+      setMessage(
+        `Created ${data.createdTestsCount} test(s) and queued ${data.queuedCount} Playwright run(s).`,
+      );
+      router.refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Auto-verify request failed.");
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  useEffect(() => {
+    if (autoTriggeredRef.current || typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("auto") === "1" && tests.length === 0 && payload.project.applicationUrl) {
+      autoTriggeredRef.current = true;
+      window.history.replaceState({}, "", `/projects/${projectId}`);
+      void handleAutoVerify();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId]);
 
   async function handleRunTests(testCaseIds?: string[]) {
     setError(null);
@@ -207,17 +245,51 @@ export function ProjectOverviewClient({
             <Plus className="h-3.5 w-3.5" />
             New Test
           </Link>
-          <button
-            type="button"
-            disabled={busyAction !== null || tests.length === 0}
-            onClick={() => handleRunTests()}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
-          >
-            <Play className="h-3.5 w-3.5" />
-            {busyAction === "run-all" ? "Queueing..." : "Verify All Tests"}
-          </button>
+          {tests.length === 0 && project.applicationUrl ? (
+            <button
+              type="button"
+              disabled={busyAction !== null}
+              onClick={handleAutoVerify}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-stone-900 px-4 py-2 text-xs font-semibold text-amber-50 hover:bg-stone-800 disabled:opacity-50"
+            >
+              <Play className="h-3.5 w-3.5" />
+              {busyAction === "auto-verify" ? "Generating & Starting..." : "Auto-Verify Now"}
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={busyAction !== null || tests.length === 0}
+              onClick={() => handleRunTests()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-stone-900 px-4 py-2 text-xs font-semibold text-amber-50 hover:bg-stone-800 disabled:opacity-50"
+            >
+              <Play className="h-3.5 w-3.5" />
+              {busyAction === "run-all" ? "Queueing..." : "Verify All Tests"}
+            </button>
+          )}
         </div>
       </div>
+
+      {tests.length === 0 && project.applicationUrl && (
+        <div className="ivory-card flex flex-wrap items-center justify-between gap-4 p-5">
+          <div>
+            <h2 className="text-sm font-bold text-stone-900">
+              Ready to test <span className="font-mono">{project.applicationUrl}</span>
+            </h2>
+            <p className="mt-0.5 text-xs text-stone-600">
+              No secret tokens or YAML needed. Click once to auto-generate Playwright tests for your claims and start verification immediately.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={busyAction !== null}
+            onClick={handleAutoVerify}
+            className="inline-flex items-center gap-2 rounded-xl bg-stone-900 px-4 py-2 text-xs font-semibold text-amber-50 shadow-sm transition-all hover:bg-stone-800 disabled:opacity-50"
+          >
+            <Sparkles className="h-3.5 w-3.5 text-amber-400" />
+            {busyAction === "auto-verify" ? "Generating & Running..." : "1-Click Auto-Verify"}
+          </button>
+        </div>
+      )}
 
       {error && (
         <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">
@@ -321,11 +393,18 @@ export function ProjectOverviewClient({
         )}
       </section>
 
-      <CiIntegrationPanel
-        projectId={projectId}
-        appBaseUrl={appBaseUrl}
-        defaultTargetUrl={payload.project.applicationUrl}
-      />
+      <details className="ivory-card p-4">
+        <summary className="cursor-pointer text-xs font-semibold text-stone-700 hover:text-stone-950">
+          Advanced: Automated GitHub Actions CI/CD (Optional — only if you want auto-runs on git push)
+        </summary>
+        <div className="mt-4">
+          <CiIntegrationPanel
+            projectId={projectId}
+            appBaseUrl={appBaseUrl}
+            defaultTargetUrl={payload.project.applicationUrl}
+          />
+        </div>
+      </details>
 
       {/* Feature Claims Table */}
       <section className="space-y-3">
