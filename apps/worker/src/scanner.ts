@@ -20,7 +20,14 @@ async function extractDomSnapshot(page: Page) {
     const clean = (s: string | null | undefined) =>
       (s ?? "").replace(/\s+/g, " ").trim().slice(0, 100);
 
-    for (const node of document.querySelectorAll(
+    // Check if an open modal/dialog is obscuring the background
+    const activeModal = document.querySelector(
+      '[role="dialog"], [aria-modal="true"], dialog[open]',
+    ) as HTMLElement | null;
+    const modalDetected = Boolean(activeModal && activeModal.offsetParent !== null);
+    const scopeRoot: ParentNode = modalDetected && activeModal ? activeModal : document;
+
+    for (const node of scopeRoot.querySelectorAll(
       'button, [role="button"], input[type="submit"], input[type="button"]',
     )) {
       const htmlEl = node as HTMLElement;
@@ -39,7 +46,7 @@ async function extractDomSnapshot(page: Page) {
       });
     }
 
-    for (const node of document.querySelectorAll("a[href]")) {
+    for (const node of scopeRoot.querySelectorAll("a[href]")) {
       const anchor = node as HTMLAnchorElement;
       if (anchor.offsetParent === null) continue;
       const name = clean(anchor.getAttribute("aria-label") || anchor.innerText);
@@ -56,24 +63,26 @@ async function extractDomSnapshot(page: Page) {
       }
     }
 
-    // Detect React/Tailwind clickable cards (cursor: pointer) that aren't native <button>/<a>
-    for (const node of document.querySelectorAll("div, article, li, section")) {
-      const el = node as HTMLElement;
-      if (el.offsetParent === null) continue;
-      if (el.querySelector("button, a, input, select, textarea")) continue;
-      const style = window.getComputedStyle(el);
-      if (style.cursor !== "pointer") continue;
-      const txt = clean(el.innerText);
-      if (txt.length < 3 || txt.length > 60) continue;
-      pushElement({
-        kind: "button",
-        label: txt,
-        suggestedAction: "click",
-        target: { text: txt },
-      });
+    // Detect React/Tailwind clickable cards (cursor: pointer) when not inside modal
+    if (!modalDetected) {
+      for (const node of document.querySelectorAll("div, article, li, section")) {
+        const el = node as HTMLElement;
+        if (el.offsetParent === null) continue;
+        if (el.querySelector("button, a, input, select, textarea")) continue;
+        const style = window.getComputedStyle(el);
+        if (style.cursor !== "pointer") continue;
+        const txt = clean(el.innerText);
+        if (txt.length < 3 || txt.length > 60) continue;
+        pushElement({
+          kind: "button",
+          label: txt,
+          suggestedAction: "click",
+          target: { text: txt },
+        });
+      }
     }
 
-    for (const node of document.querySelectorAll(
+    for (const node of scopeRoot.querySelectorAll(
       'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="checkbox"]):not([type="radio"]), textarea',
     )) {
       const inputEl = node as HTMLInputElement | HTMLTextAreaElement;
@@ -96,7 +105,7 @@ async function extractDomSnapshot(page: Page) {
           ? "test@example.com"
           : inputEl.type === "number"
             ? "1"
-            : "Sample input";
+            : "Sample test input";
 
       pushElement({
         kind: "input",
@@ -111,7 +120,7 @@ async function extractDomSnapshot(page: Page) {
       });
     }
 
-    for (const node of document.querySelectorAll("select")) {
+    for (const node of scopeRoot.querySelectorAll("select")) {
       const sel = node as HTMLSelectElement;
       if (sel.offsetParent === null) continue;
       let labelText = clean(sel.getAttribute("aria-label"));
@@ -133,10 +142,10 @@ async function extractDomSnapshot(page: Page) {
       });
     }
 
-    for (const node of document.querySelectorAll('h1, h2, h3, [role="status"], [role="alert"]')) {
+    for (const node of scopeRoot.querySelectorAll('h1, h2, h3, [role="status"], [role="alert"]')) {
       const el = node as HTMLElement;
       const txt = clean(el.innerText);
-      if (!txt) continue;
+      if (!txt || /\b\d{1,2}:\d{2}(:\d{2})?\b/.test(txt)) continue;
       const isStatus = el.getAttribute("role") === "status" || el.getAttribute("role") === "alert";
       pushElement({
         kind: isStatus ? "status" : "heading",
@@ -149,7 +158,7 @@ async function extractDomSnapshot(page: Page) {
       if (textSnippets.length < 20) textSnippets.push(txt);
     }
 
-    for (const node of document.querySelectorAll("[data-testid]")) {
+    for (const node of scopeRoot.querySelectorAll("[data-testid]")) {
       const el = node as HTMLElement;
       const tid = clean(el.getAttribute("data-testid"));
       if (!tid) continue;
@@ -161,10 +170,9 @@ async function extractDomSnapshot(page: Page) {
       });
     }
 
-    for (const node of document.querySelectorAll("p, li")) {
+    for (const node of scopeRoot.querySelectorAll("p, li")) {
       if (textSnippets.length >= 20) break;
       const txt = clean((node as HTMLElement).innerText);
-      // Skip volatile clocks/timestamps or pure numbers so assertions stay deterministic
       if (
         txt.length >= 8 &&
         !/\b\d{1,2}:\d{2}(:\d{2})?\b/.test(txt) &&
@@ -175,7 +183,7 @@ async function extractDomSnapshot(page: Page) {
       }
     }
 
-    return { elements, textSnippets, links };
+    return { elements, textSnippets, links, modalDetected };
   });
 }
 
@@ -225,13 +233,14 @@ export async function scanLivePageElements(input: {
     await assertSafeTargetUrl(finalUrl, input.securityOptions);
     const title = await page.title();
     const rootSnap = await extractDomSnapshot(page);
+    const rootSnippetSet = new Set(rootSnap.textSnippets);
 
-    // Shallow safe exploration: click up to 2 primary interactive buttons/links to discover inner views
+    // Explore up to 4 interactive buttons/links/cards and compute the exact post-click DOM diff
     const exploredPaths: NonNullable<PageScanResult["exploredPaths"]> = [];
     const origin = new URL(finalUrl).origin;
     const candidateClicks = rootSnap.elements
       .filter((el) => (el.kind === "button" || el.kind === "link") && el.label.length >= 2)
-      .slice(0, 2);
+      .slice(0, 4);
 
     for (const candidate of candidateClicks) {
       try {
@@ -243,24 +252,39 @@ export async function scanLivePageElements(input: {
           await page.getByRole(role, { name: candidate.label }).first().click({ timeout: 2500 });
         }
         await page.waitForLoadState("networkidle", { timeout: 2000 }).catch(() => {});
+        await page.waitForTimeout(300);
+
         const afterUrl = page.url();
         if (!afterUrl.startsWith(origin)) {
           await page.goto(beforeUrl, { waitUntil: "domcontentloaded", timeout: 5000 }).catch(() => {});
           continue;
         }
+
         const subSnap = await extractDomSnapshot(page);
         const subTitle = await page.title();
         const subPath = new URL(afterUrl).pathname;
+        const appearedTextSnippets = subSnap.modalDetected
+          ? subSnap.textSnippets.slice(0, 12)
+          : subSnap.textSnippets.filter((t) => !rootSnippetSet.has(t)).slice(0, 12);
+
         exploredPaths.push({
           path: subPath,
           title: subTitle,
           viaClickText: candidate.label,
+          modalDetected: subSnap.modalDetected,
+          appearedTextSnippets,
           textSnippets: subSnap.textSnippets.slice(0, 15),
           elements: subSnap.elements.slice(0, 30),
         });
+
+        // Reset back to landing state before checking next candidate
         if (afterUrl !== beforeUrl) {
           await page.goto(beforeUrl, { waitUntil: "domcontentloaded", timeout: 5000 }).catch(() => {});
           await page.waitForLoadState("networkidle", { timeout: 1500 }).catch(() => {});
+        } else if (subSnap.modalDetected) {
+          await page.keyboard.press("Escape").catch(() => {});
+          await page.waitForTimeout(150);
+          await page.goto(beforeUrl, { waitUntil: "domcontentloaded", timeout: 5000 }).catch(() => {});
         }
       } catch {
         // Ignore non-navigating or transient click targets during exploration

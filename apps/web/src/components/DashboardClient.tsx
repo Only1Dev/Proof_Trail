@@ -212,55 +212,56 @@ export function DashboardClient({
           onSubmit={handleCreateProject}
           className="ivory-card animate-fade-up p-6"
         >
-          <h2 className="text-lg font-semibold text-stone-900">Create Verification Project</h2>
+          <h2 className="text-lg font-semibold text-stone-900">Verify Any Website in 1 Click</h2>
           <p className="mt-1 text-xs text-stone-600">
-            Enter your <strong>Deployed App URL</strong>, your <strong>GitHub Repository URL</strong>, or <strong>both</strong>. When GitHub is linked, PROOFTRAIL automatically imports claims from your README, pins your commit SHA, and detects live URLs when available.
+            Paste a live website URL (or GitHub repo, or both). PROOFTRAIL automatically scans interactive flows, runs Playwright verification, and opens your report.
           </p>
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
             <div>
-              <label className="block text-sm font-medium text-stone-700">Project Name</label>
-              <input
-                type="text"
-                required
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="JIIT EventHub"
-                className="mt-1 w-full rounded-lg border border-[#dfd5c5] bg-[#faf7f2] px-3 py-2 text-sm focus:border-amber-700 focus:outline-none"
-              />
-            </div>
-            <div>
               <label className="block text-sm font-medium text-stone-700">
-                Deployed Application URL
+                Website URL (Recommended)
               </label>
               <input
                 type="url"
                 value={applicationUrl}
                 onChange={(e) => setApplicationUrl(e.target.value)}
-                placeholder="https://your-app.vercel.app (or leave blank if using GitHub)"
+                placeholder="https://your-app.vercel.app"
+                className="mt-1 w-full rounded-lg border border-[#dfd5c5] bg-[#faf7f2] px-3 py-2 text-sm focus:border-amber-700 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-stone-700">
+                Project Name (Optional — auto-detected)
+              </label>
+              <input
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Auto-named from URL if blank"
                 className="mt-1 w-full rounded-lg border border-[#dfd5c5] bg-[#faf7f2] px-3 py-2 text-sm focus:border-amber-700 focus:outline-none"
               />
             </div>
             <div className="sm:col-span-2">
               <label className="block text-sm font-medium text-stone-700">
-                GitHub Repository URL
+                GitHub Repository URL (Optional — auto-imports README claims)
               </label>
               <input
                 type="url"
                 value={githubUrl}
                 onChange={(e) => setGithubUrl(e.target.value)}
-                placeholder="https://github.com/owner/repo (or leave blank if using Deployed URL)"
+                placeholder="https://github.com/owner/repo"
                 className="mt-1 w-full rounded-lg border border-[#dfd5c5] bg-[#faf7f2] px-3 py-2 text-sm focus:border-amber-700 focus:outline-none"
               />
             </div>
             <div className="sm:col-span-2">
               <label className="block text-sm font-medium text-stone-700">
-                Description (auto-filled from GitHub if left blank)
+                Description (Optional)
               </label>
               <input
                 type="text"
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder="Campus event management app with registration and export flows"
+                placeholder="Short summary of what the app should do"
                 className="mt-1 w-full rounded-lg border border-[#dfd5c5] bg-[#faf7f2] px-3 py-2 text-sm focus:border-amber-700 focus:outline-none"
               />
             </div>
@@ -276,9 +277,9 @@ export function DashboardClient({
             <button
               type="submit"
               disabled={submitting}
-              className="rounded-xl bg-stone-900 px-4 py-2 text-sm font-semibold text-amber-50 transition-all hover:bg-stone-800 disabled:opacity-60"
+              className="rounded-xl bg-stone-900 px-5 py-2.5 text-sm font-semibold text-amber-50 transition-all hover:bg-stone-800 disabled:opacity-60"
             >
-              {submitting ? "Connecting Repo & Scanning..." : "Create & Auto-Setup Project"}
+              {submitting ? "Setting up & Starting Tests..." : "Test Website & Generate Report"}
             </button>
             <button
               type="button"

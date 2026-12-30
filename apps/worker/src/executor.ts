@@ -422,21 +422,23 @@ export async function executeTestRun(params: ExecuteRunParams): Promise<Executio
           case "click": {
             const desc = describeTarget(step.target);
             expectedResult = `Click ${desc}`;
-            await resolveTarget(page, step.target).click({ timeout: stepTimeoutMs });
+            await resolveTarget(page, step.target).first().click({ timeout: stepTimeoutMs });
             actualResult = `Clicked ${desc}`;
             break;
           }
           case "fill": {
             const desc = describeTarget(step.target);
             expectedResult = `Fill ${desc}`;
-            await resolveTarget(page, step.target).fill(step.value, { timeout: stepTimeoutMs });
+            await resolveTarget(page, step.target).first().fill(step.value, {
+              timeout: stepTimeoutMs,
+            });
             actualResult = `Filled ${desc}`;
             break;
           }
           case "select": {
             const desc = describeTarget(step.target);
             expectedResult = `Select "${step.value}" in ${desc}`;
-            await resolveTarget(page, step.target).selectOption(step.value, {
+            await resolveTarget(page, step.target).first().selectOption(step.value, {
               timeout: stepTimeoutMs,
             });
             actualResult = `Selected "${step.value}" in ${desc}`;
@@ -446,7 +448,7 @@ export async function executeTestRun(params: ExecuteRunParams): Promise<Executio
             const desc = describeTarget(step.target);
             const t = step.timeoutMs ?? stepTimeoutMs;
             expectedResult = `Wait for ${desc} to be visible`;
-            await resolveTarget(page, step.target).waitFor({ state: "visible", timeout: t });
+            await resolveTarget(page, step.target).first().waitFor({ state: "visible", timeout: t });
             actualResult = `${desc} became visible`;
             break;
           }
@@ -454,13 +456,15 @@ export async function executeTestRun(params: ExecuteRunParams): Promise<Executio
             const locator = step.target ? resolveTarget(page, step.target) : page.locator("body");
             expectedResult = `Text contains "${step.value}" (${describeTarget(step.target)})`;
             const deadline = Date.now() + stepTimeoutMs;
+            const normalize = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
+            const expectedNorm = normalize(step.value);
             let lastObserved = "";
             let matched = false;
             while (Date.now() < deadline) {
               try {
                 if ((await locator.count()) > 0) {
                   lastObserved = ((await locator.first().innerText({ timeout: 500 })) ?? "").trim();
-                  if (lastObserved.includes(step.value)) {
+                  if (normalize(lastObserved).includes(expectedNorm)) {
                     matched = true;
                     break;
                   }
@@ -502,7 +506,7 @@ export async function executeTestRun(params: ExecuteRunParams): Promise<Executio
             const desc = describeTarget(step.target);
             expectedResult = `${desc} is visible`;
             try {
-              await resolveTarget(page, step.target).waitFor({
+              await resolveTarget(page, step.target).first().waitFor({
                 state: "visible",
                 timeout: stepTimeoutMs,
               });

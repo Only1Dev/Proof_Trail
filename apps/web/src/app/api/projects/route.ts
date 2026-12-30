@@ -92,13 +92,29 @@ export async function POST(req: Request) {
   const resolvedDescription =
     parsed.data.description.trim() || ghSnapshot?.description || "";
 
+  let resolvedName = (parsed.data.name ?? "").trim();
+  if (resolvedName.length < 2) {
+    if (ghSnapshot?.repo) {
+      resolvedName = ghSnapshot.repo;
+    } else if (effectiveAppUrl) {
+      try {
+        resolvedName = new URL(effectiveAppUrl).hostname.replace(/^www\./, "");
+      } catch {
+        resolvedName = "Verified Web App";
+      }
+    } else {
+      resolvedName = "Verified Project";
+    }
+  }
+  resolvedName = resolvedName.slice(0, 100);
+
   // Idempotency guard: prevent accidental double-click/Enter from creating duplicate projects within 15s
   const fifteenSecAgo = new Date(Date.now() - 15_000).toISOString();
   const { data: recentDuplicate } = await auth.supabase
     .from("projects")
     .select("*")
     .eq("owner_id", auth.user.id)
-    .eq("name", parsed.data.name)
+    .eq("name", resolvedName)
     .eq("application_url", effectiveAppUrl)
     .is("deleted_at", null)
     .gte("created_at", fifteenSecAgo)
@@ -117,7 +133,7 @@ export async function POST(req: Request) {
     .from("projects")
     .insert({
       owner_id: auth.user.id,
-      name: parsed.data.name,
+      name: resolvedName,
       description: resolvedDescription,
       application_url: effectiveAppUrl,
       github_url: ghSnapshot?.htmlUrl ?? (parsed.data.githubUrl || null),

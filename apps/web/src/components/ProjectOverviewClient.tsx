@@ -58,6 +58,9 @@ export function ProjectOverviewClient({
   const [publicSlug, setPublicSlug] = useState(initialPublicSlug);
   const [copied, setCopied] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [watchingRuns, setWatchingRuns] = useState(() =>
+    recentRuns.some((r) => r.status === "queued" || r.status === "running"),
+  );
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const autoTriggeredRef = useRef(false);
@@ -78,13 +81,10 @@ export function ProjectOverviewClient({
         setError(data.error ?? "Auto-verification could not start.");
         return;
       }
-      if (Array.isArray(data.testRunIds) && data.testRunIds.length === 1) {
-        router.push(`/projects/${projectId}/runs/${data.testRunIds[0]}`);
-        return;
-      }
       setMessage(
-        `Created ${data.createdTestsCount} test(s) and queued ${data.queuedCount} Playwright run(s).`,
+        `Running ${data.queuedCount} Playwright verification test(s) now — opening your report automatically when finished...`,
       );
+      setWatchingRuns(true);
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Auto-verify request failed.");
@@ -92,6 +92,34 @@ export function ProjectOverviewClient({
       setBusyAction(null);
     }
   }
+
+  useEffect(() => {
+    if (!watchingRuns) return;
+    let active = true;
+    const interval = setInterval(async () => {
+      try {
+        const res = await fetch(`/api/projects/${projectId}`, { cache: "no-store" });
+        if (!res.ok || !active) return;
+        const data = (await res.json()) as {
+          runs?: Array<{ status: string }>;
+        };
+        const activeCount = (data.runs ?? []).filter(
+          (r) => r.status === "queued" || r.status === "running",
+        ).length;
+        if (activeCount === 0 && (data.runs ?? []).length > 0 && active) {
+          clearInterval(interval);
+          setWatchingRuns(false);
+          router.push(`/projects/${projectId}/report`);
+        }
+      } catch {
+        // Keep polling on transient glitch
+      }
+    }, 2000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, [watchingRuns, projectId, router]);
 
   useEffect(() => {
     if (autoTriggeredRef.current || typeof window === "undefined") return;
@@ -119,13 +147,10 @@ export function ProjectOverviewClient({
         setError(data.error ?? "Failed to queue run.");
         return;
       }
-      if (Array.isArray(data.testRunIds) && data.testRunIds.length === 1) {
-        router.push(`/projects/${projectId}/runs/${data.testRunIds[0]}`);
-        return;
-      }
       setMessage(
-        `Queued ${data.queuedCount} test run(s). Make sure apps/worker is running to execute them.`,
+        `Queued ${data.queuedCount} test run(s) — opening your Verification Report automatically once complete...`,
       );
+      setWatchingRuns(true);
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed triggering verification.");
@@ -288,6 +313,20 @@ export function ProjectOverviewClient({
           )}
         </div>
       </div>
+
+      {watchingRuns && (
+        <div className="ivory-card flex items-center justify-between gap-4 border-amber-300 bg-amber-50/80 p-4 text-xs text-amber-950">
+          <div className="flex items-center gap-3">
+            <RefreshCw className="h-4 w-4 animate-spin text-amber-700" />
+            <div>
+              <div className="font-bold">Playwright verification in progress...</div>
+              <div className="text-amber-900/80">
+                Testing discovered UI flows in headless Chromium. You will be taken straight to the Verification Report once all checks finish.
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {(tests.length === 0 || uncoveredClaimsCount > 0) && project.applicationUrl && (
         <div className="ivory-card flex flex-wrap items-center justify-between gap-4 p-5">

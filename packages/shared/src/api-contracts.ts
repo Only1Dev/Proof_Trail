@@ -7,7 +7,7 @@ import {
 
 export const CreateProjectSchema = z
   .object({
-    name: z.string().trim().min(2).max(100),
+    name: z.string().trim().max(100).optional().default(""),
     description: z.string().trim().max(1000).default(""),
     applicationUrl: SafeApplicationUrlSchema.optional().or(z.literal("")),
     githubUrl: z

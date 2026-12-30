@@ -157,11 +157,12 @@ async function draftTestsWithGemini(input: {
     '- {"action":"assertUrl","value":"/"}',
     '- {"action":"assertVisible","target":{"role":"button|heading|link","name":"..."}}',
     '- {"action":"screenshot","label":"evidence"}',
-    "CRITICAL FUNCTIONAL & GROUNDING RULES:",
-    "1. Prefer REAL functional interactions: if scannedElements has inputs + buttons or clickable links/cards, include fill/click steps before asserting the outcome.",
-    "2. Every test MUST start with navigate and end with screenshot.",
-    "3. ONLY use target names/labels/placeholders and assertText strings that ACTUALLY APPEAR in scannedElements, visibleTextSnippets, or exploredPaths.",
-    "4. NEVER assert volatile clocks, timestamps (like 18:13:12), counters, or unverified text.",
+    "CRITICAL POST-CLICK & GROUNDING RULES (ZERO FALSE FAILURES):",
+    "1. Every test MUST start with navigate and end with screenshot.",
+    "2. If a test clicks a button/link/card from exploredPaths (viaClickText), the next assertion MUST assert ONLY from that flow's postClickAppearedText or postClickElements (for instance, if clicking 'Login / Sign Up' opened modalDetected=true showing 'Secure Login', assert 'Secure Login' — NEVER assert background landing text that got covered by the modal!).",
+    "3. If no click happens, assert ONLY from rootPageElements or rootTextSnippets.",
+    "4. Prefer real interactive actions (fill input + click button) whenever inputs exist in the target view.",
+    "5. NEVER assert timestamps, clocks (e.g. 18:13:12), or invented words not present in the scan.",
   ].join("\n");
 
   const promptPayload = JSON.stringify(
@@ -172,16 +173,16 @@ async function draftTestsWithGemini(input: {
         title: c.title,
         expectedBehaviour: c.expected_behaviour,
       })),
-      scannedPageTitle: input.scan?.title ?? "",
+      rootPageTitle: input.scan?.title ?? "",
       discoveredLinks: input.scan?.links?.slice(0, 12) ?? [],
-      scannedElements: input.scan?.elements?.slice(0, 35) ?? [],
-      visibleTextSnippets: input.scan?.textSnippets?.slice(0, 15) ?? [],
-      exploredPaths: (input.scan?.exploredPaths ?? []).map((p) => ({
-        path: p.path,
-        title: p.title,
-        viaClickText: p.viaClickText,
-        textSnippets: p.textSnippets.slice(0, 10),
-        elements: p.elements.slice(0, 15),
+      rootPageElements: input.scan?.elements?.slice(0, 35) ?? [],
+      rootTextSnippets: input.scan?.textSnippets?.slice(0, 15) ?? [],
+      exploredFlows: (input.scan?.exploredPaths ?? []).map((p) => ({
+        clicked: p.viaClickText,
+        reachedPath: p.path,
+        modalDetected: Boolean(p.modalDetected),
+        postClickAppearedText: (p.appearedTextSnippets ?? p.textSnippets).slice(0, 10),
+        postClickElements: p.elements.slice(0, 20),
       })),
     },
     null,
@@ -249,19 +250,21 @@ function buildFallbackTestForClaim(claim: ClaimRow, scan: PageScanResult | null)
     .split(/[^a-z0-9]+/)
     .filter((w) => w.length >= 4);
 
-  // Check explored inner pages first, then root page links/snippets
+  // Check explored inner pages/modals first (only assert text that actually appeared after the click!)
   const exploredMatch = scan?.exploredPaths?.find((ep) => {
-    const hay = `${ep.title} ${ep.viaClickText ?? ""} ${ep.textSnippets.join(" ")}`.toLowerCase();
-    return keywords.some((k) => hay.includes(k));
+    const appeared = ep.appearedTextSnippets ?? ep.textSnippets;
+    const hay = `${ep.title} ${ep.viaClickText ?? ""} ${appeared.join(" ")}`.toLowerCase();
+    return keywords.some((k) => hay.includes(k)) && appeared.length > 0;
   });
 
   if (exploredMatch) {
-    const observedText = exploredMatch.textSnippets.find((t) => t.trim().length >= 3);
+    const appeared = exploredMatch.appearedTextSnippets ?? exploredMatch.textSnippets;
+    const observedText = appeared.find((t) => t.trim().length >= 3);
     const steps: TestStep[] = [{ action: "navigate", url: "/" }];
     if (exploredMatch.viaClickText) {
       steps.push({
         action: "click",
-        target: { role: "button", name: exploredMatch.viaClickText },
+        target: { text: exploredMatch.viaClickText },
       });
     }
     steps.push(
@@ -451,7 +454,7 @@ export async function POST(
       }
 
       if (scanIdToWait) {
-        const deadline = Date.now() + 12000;
+        const deadline = Date.now() + 18000;
         while (Date.now() < deadline) {
           await new Promise((r) => setTimeout(r, 1200));
           const { data: polled } = await auth.supabase

@@ -226,6 +226,8 @@ export interface PageScanResult {
     path: string;
     title: string;
     viaClickText?: string;
+    modalDetected?: boolean;
+    appearedTextSnippets?: string[];
     textSnippets: string[];
     elements: ScannedElement[];
   }>;
