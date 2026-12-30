@@ -7,6 +7,7 @@ import {
   validateUrlSyntaxAndHost,
   type PageScanResult,
   type ScannedElement,
+  type TargetLocator,
   type TestStep,
 } from "@prooftrail/shared";
 import { ensureProjectOwner, jsonError, requireAuthenticatedUser } from "@/lib/api-helpers";
@@ -146,20 +147,21 @@ async function draftTestsWithGemini(input: {
   if (!apiKey || input.claims.length === 0) return [];
 
   const systemInstruction = [
-    "You are a QA automation architect generating ONE grounded Playwright JSON DSL test PER claim.",
+    "You are a QA automation architect generating ONE functional Playwright JSON DSL test PER claim.",
     "Never output JavaScript or CSS selectors. Use ONLY these actions:",
     '- {"action":"navigate","url":"/relative-path"}',
     `- {"action":"click","target":{"role":"button|link|...","name":"..."}} (allowed roles: ${ALLOWED_ROLES.join(", ")})`,
     '- {"action":"fill","target":{"label":"..." OR "placeholder":"..."},"value":"..."}',
-    '- {"action":"assertText","target":{"role":"heading"} (optional),"value":"exact observed substring"}',
+    '- {"action":"waitFor","target":{"role":"heading|status|button"},"timeoutMs":4000}',
+    '- {"action":"assertText","target":{"role":"heading"} (optional),"value":"stable observed text"}',
     '- {"action":"assertUrl","value":"/"}',
-    '- {"action":"assertVisible","target":{"role":"heading","name":"..."}}',
+    '- {"action":"assertVisible","target":{"role":"button|heading|link","name":"..."}}',
     '- {"action":"screenshot","label":"evidence"}',
-    "CRITICAL GROUNDING RULES (NO FALSE FAILURES):",
-    "1. Every test MUST start with navigate and end with screenshot.",
-    "2. ONLY use target names/labels and assertText strings that ACTUALLY APPEAR in scannedElements, visibleTextSnippets, or exploredPaths.",
-    "3. If a feature was reached in exploredPaths via viaClickText, first click that button/link, then assert text observed in that explored path's textSnippets.",
-    "4. NEVER invent or guess text that was not observed in the scan.",
+    "CRITICAL FUNCTIONAL & GROUNDING RULES:",
+    "1. Prefer REAL functional interactions: if scannedElements has inputs + buttons or clickable links/cards, include fill/click steps before asserting the outcome.",
+    "2. Every test MUST start with navigate and end with screenshot.",
+    "3. ONLY use target names/labels/placeholders and assertText strings that ACTUALLY APPEAR in scannedElements, visibleTextSnippets, or exploredPaths.",
+    "4. NEVER assert volatile clocks, timestamps (like 18:13:12), counters, or unverified text.",
   ].join("\n");
 
   const promptPayload = JSON.stringify(
@@ -286,21 +288,43 @@ function buildFallbackTestForClaim(claim: ClaimRow, scan: PageScanResult | null)
       ? matchingLink.href
       : "/";
 
-  const observedRootSnippet =
-    scan?.textSnippets?.find((t) => {
-      const lower = t.toLowerCase();
-      return keywords.some((k) => lower.includes(k));
-    }) ?? scan?.textSnippets?.find((t) => t.trim().length >= 3);
+  // Build functional interaction steps when inputs or buttons exist on the page
+  const firstInput = scan?.elements?.find((el) => el.kind === "input");
+  const matchingButton =
+    scan?.elements?.find(
+      (el) =>
+        el.kind === "button" &&
+        keywords.some((k) => el.label.toLowerCase().includes(k)),
+    ) ?? scan?.elements?.find((el) => el.kind === "button");
+  const stableHeading = scan?.elements?.find((el) => el.kind === "heading");
 
-  const steps: TestStep[] = [
-    { action: "navigate", url: targetPath },
-    matchingLink
-      ? { action: "assertText", value: matchingLink.text.slice(0, 60) }
-      : observedRootSnippet
-        ? { action: "assertText", value: observedRootSnippet.slice(0, 60) }
-        : { action: "assertUrl", value: targetPath },
-    { action: "screenshot", label: `${claim.code.toLowerCase()}-evidence` },
-  ];
+  const steps: TestStep[] = [{ action: "navigate", url: targetPath }];
+
+  if (firstInput) {
+    const fillStep = {
+      action: "fill" as const,
+      target: firstInput.target as TargetLocator,
+      value: firstInput.sampleValue ?? "Test verification workflow",
+    };
+    if (TestStepSchema.safeParse(fillStep).success) {
+      steps.push(fillStep);
+    }
+  }
+
+  if (matchingButton && matchingButton.target.role === "button") {
+    steps.push({
+      action: "assertVisible",
+      target: { role: "button", name: matchingButton.label },
+    });
+  } else if (matchingLink) {
+    steps.push({ action: "assertText", value: matchingLink.text.slice(0, 60) });
+  } else if (stableHeading) {
+    steps.push({ action: "assertText", value: stableHeading.label.slice(0, 60) });
+  } else {
+    steps.push({ action: "assertUrl", value: targetPath });
+  }
+
+  steps.push({ action: "screenshot", label: `${claim.code.toLowerCase()}-evidence` });
 
   return {
     name: `${claim.code}: ${claim.title.slice(0, 90)}`,

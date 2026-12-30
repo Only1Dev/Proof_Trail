@@ -161,10 +161,16 @@ async function extractDomSnapshot(page: Page) {
       });
     }
 
-    for (const node of document.querySelectorAll("p, li, td, span")) {
-      if (textSnippets.length >= 25) break;
+    for (const node of document.querySelectorAll("p, li")) {
+      if (textSnippets.length >= 20) break;
       const txt = clean((node as HTMLElement).innerText);
-      if (txt.length >= 6 && !textSnippets.includes(txt)) {
+      // Skip volatile clocks/timestamps or pure numbers so assertions stay deterministic
+      if (
+        txt.length >= 8 &&
+        !/\b\d{1,2}:\d{2}(:\d{2})?\b/.test(txt) &&
+        !/^\d+$/.test(txt) &&
+        !textSnippets.includes(txt)
+      ) {
         textSnippets.push(txt);
       }
     }
