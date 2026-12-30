@@ -5,18 +5,26 @@ import {
   TestStepSchema,
 } from "./dsl.js";
 
-export const CreateProjectSchema = z.object({
-  name: z.string().trim().min(2).max(100),
-  description: z.string().trim().max(1000).default(""),
-  applicationUrl: SafeApplicationUrlSchema,
-  githubUrl: z
-    .string()
-    .trim()
-    .url({ message: "GitHub Repository URL must be a valid URL." })
-    .refine((u) => /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+/i.test(u), {
-      message: "GitHub URL must be a repository link like https://github.com/owner/repo",
-    }),
-});
+export const CreateProjectSchema = z
+  .object({
+    name: z.string().trim().min(2).max(100),
+    description: z.string().trim().max(1000).default(""),
+    applicationUrl: SafeApplicationUrlSchema.optional().or(z.literal("")),
+    githubUrl: z
+      .string()
+      .trim()
+      .url({ message: "GitHub Repository URL must be a valid URL." })
+      .refine((u) => /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+/i.test(u), {
+        message: "GitHub URL must be a repository link like https://github.com/owner/repo",
+      })
+      .optional()
+      .or(z.literal("")),
+  })
+  .refine((data) => Boolean(data.applicationUrl || data.githubUrl), {
+    message:
+      "Provide at least a Deployed Application URL or a GitHub Repository URL (or both).",
+    path: ["applicationUrl"],
+  });
 
 export const ClaimPrioritySchema = z.enum(["critical", "high", "medium", "low"]);
 

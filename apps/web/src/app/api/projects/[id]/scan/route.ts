@@ -42,6 +42,13 @@ export async function POST(
     return jsonError("Invalid path or URL for live page scan.", 400);
   }
 
+  if (!targetUrl) {
+    return jsonError(
+      "No Deployed Application URL configured for this project yet. Enter a full https:// URL to scan.",
+      400,
+    );
+  }
+
   const allowLocal = process.env.ALLOW_LOCAL_TARGETS === "true";
   const urlCheck = validateUrlSyntaxAndHost(targetUrl, { allowLocalTargets: allowLocal });
   if (!urlCheck.allowed) {

@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CiTriggerSchema, UpsertTestCaseSchema } from "./api-contracts.js";
+import {
+  CiTriggerSchema,
+  CreateProjectSchema,
+  UpsertTestCaseSchema,
+} from "./api-contracts.js";
 import { canonicalizeSteps, TestDefinitionSchema } from "./dsl.js";
 
 test("DSL accepts valid accessible steps and rejects non-assertion tests at contract level", () => {
@@ -53,4 +57,39 @@ test("CiTriggerSchema validates optional preview targetUrl, gitSha, and gitRef",
 
   const badSha = CiTriggerSchema.safeParse({ gitSha: "not-hex!" });
   assert.equal(badSha.success, false);
+});
+
+test("CreateProjectSchema accepts Deployed URL only, GitHub URL only, or both, and rejects neither", () => {
+  assert.equal(
+    CreateProjectSchema.safeParse({
+      name: "App URL Only",
+      applicationUrl: "https://example.com",
+      githubUrl: "",
+    }).success,
+    true,
+  );
+  assert.equal(
+    CreateProjectSchema.safeParse({
+      name: "GitHub Only",
+      applicationUrl: "",
+      githubUrl: "https://github.com/Only1Dev/Proof_Trail",
+    }).success,
+    true,
+  );
+  assert.equal(
+    CreateProjectSchema.safeParse({
+      name: "Both URLs",
+      applicationUrl: "https://example.com",
+      githubUrl: "https://github.com/Only1Dev/Proof_Trail",
+    }).success,
+    true,
+  );
+  assert.equal(
+    CreateProjectSchema.safeParse({
+      name: "Neither URL",
+      applicationUrl: "",
+      githubUrl: "",
+    }).success,
+    false,
+  );
 });

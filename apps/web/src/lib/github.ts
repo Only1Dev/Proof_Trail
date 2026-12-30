@@ -17,6 +17,7 @@ export interface GitHubRepoSnapshot {
   fullName: string;
   htmlUrl: string;
   description: string;
+  homepage: string | null;
   defaultBranch: string;
   headSha: string | null;
   stars: number;
@@ -184,6 +185,7 @@ export async function fetchGitHubRepoSnapshot(
       full_name?: string;
       html_url?: string;
       description?: string | null;
+      homepage?: string | null;
       default_branch?: string;
       stargazers_count?: number;
       pushed_at?: string | null;
@@ -222,12 +224,17 @@ export async function fetchGitHubRepoSnapshot(
     headSha = commitData?.sha ?? null;
     readmeMarkdown = readmeText;
 
+    const rawHomepage = (repoJson.homepage ?? "").trim();
+    const homepage =
+      rawHomepage && /^https?:\/\//i.test(rawHomepage) ? rawHomepage : null;
+
     const snapshot: GitHubRepoSnapshot = {
       owner: parsed.owner,
       repo: parsed.repo,
       fullName: repoJson.full_name ?? `${parsed.owner}/${parsed.repo}`,
       htmlUrl: repoJson.html_url ?? parsed.canonicalUrl,
       description: repoJson.description ?? "",
+      homepage,
       defaultBranch,
       headSha,
       stars: repoJson.stargazers_count ?? 0,

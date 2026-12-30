@@ -27,7 +27,15 @@ export type EnqueueRunOutcome =
 export async function enqueueProjectVerificationRun(
   input: EnqueueRunInput,
 ): Promise<EnqueueRunOutcome> {
-  const targetUrl = input.targetUrlOverride ?? input.defaultApplicationUrl;
+  const targetUrl = (input.targetUrlOverride ?? input.defaultApplicationUrl).trim();
+  if (!targetUrl) {
+    return {
+      ok: false,
+      status: 400,
+      error:
+        "No Deployed Application URL configured for this project yet. Add a Deployed URL or pass targetUrl from GitHub Actions CI.",
+    };
+  }
   const allowLocal = process.env.ALLOW_LOCAL_TARGETS === "true";
   const urlCheck = validateUrlSyntaxAndHost(targetUrl, {
     allowLocalTargets: allowLocal,

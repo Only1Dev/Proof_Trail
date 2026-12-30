@@ -48,6 +48,10 @@ export function DashboardClient({
   async function handleCreateProject(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    if (!applicationUrl.trim() && !githubUrl.trim()) {
+      setError("Provide at least a Deployed Application URL or a GitHub Repository URL (or both).");
+      return;
+    }
     setSubmitting(true);
     try {
       const res = await fetch("/api/projects", {
@@ -123,7 +127,7 @@ export function DashboardClient({
         >
           <h2 className="text-lg font-semibold text-stone-900">Create Verification Project</h2>
           <p className="mt-1 text-xs text-stone-600">
-            Enter both your live URL and GitHub repository — PROOFTRAIL automatically imports claims from your README, pins your commit SHA, and queues an initial page scan.
+            Enter your <strong>Deployed App URL</strong>, your <strong>GitHub Repository URL</strong>, or <strong>both</strong>. When GitHub is linked, PROOFTRAIL automatically imports claims from your README, pins your commit SHA, and detects live URLs when available.
           </p>
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
             <div>
@@ -143,10 +147,9 @@ export function DashboardClient({
               </label>
               <input
                 type="url"
-                required
                 value={applicationUrl}
                 onChange={(e) => setApplicationUrl(e.target.value)}
-                placeholder="https://your-app.vercel.app"
+                placeholder="https://your-app.vercel.app (or leave blank if using GitHub)"
                 className="mt-1 w-full rounded-lg border border-[#dfd5c5] bg-[#faf7f2] px-3 py-2 text-sm focus:border-amber-700 focus:outline-none"
               />
             </div>
@@ -156,10 +159,9 @@ export function DashboardClient({
               </label>
               <input
                 type="url"
-                required
                 value={githubUrl}
                 onChange={(e) => setGithubUrl(e.target.value)}
-                placeholder="https://github.com/owner/repo"
+                placeholder="https://github.com/owner/repo (or leave blank if using Deployed URL)"
                 className="mt-1 w-full rounded-lg border border-[#dfd5c5] bg-[#faf7f2] px-3 py-2 text-sm focus:border-amber-700 focus:outline-none"
               />
             </div>
@@ -234,11 +236,18 @@ export function DashboardClient({
                   <p className="mt-1 text-sm text-slate-600">
                     {proj.description || "No description provided."}
                   </p>
-                  <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-slate-500">
-                    <span className="inline-flex items-center gap-1 font-mono">
-                      <ExternalLink className="h-3.5 w-3.5" />
-                      {proj.application_url}
-                    </span>
+                  <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-stone-500">
+                    {proj.application_url ? (
+                      <span className="inline-flex items-center gap-1 font-mono">
+                        <ExternalLink className="h-3.5 w-3.5" />
+                        {proj.application_url}
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 italic text-stone-500">
+                        <ExternalLink className="h-3.5 w-3.5" />
+                        Repo / CI target (no live URL yet)
+                      </span>
+                    )}
                     {proj.github_url && (
                       <span className="inline-flex items-center gap-1">
                         <FolderGit2 className="h-3.5 w-3.5" />

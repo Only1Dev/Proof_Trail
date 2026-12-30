@@ -45,21 +45,36 @@ export async function POST(req: Request) {
   }
 
   const allowLocal = process.env.ALLOW_LOCAL_TARGETS === "true";
-  const urlCheck = validateUrlSyntaxAndHost(parsed.data.applicationUrl, {
-    allowLocalTargets: allowLocal,
-  });
-  if (!urlCheck.allowed) {
-    return jsonError(
-      `Target URL rejected by SSRF guard: ${urlCheck.reason}`,
-      400,
-    );
+
+  // Seamlessly fetch GitHub metadata & README when githubUrl is provided
+  const ghSnapshot = parsed.data.githubUrl
+    ? await fetchGitHubRepoSnapshot(parsed.data.githubUrl, {
+        includeReadme: true,
+        timeoutMs: 3500,
+      })
+    : null;
+
+  let effectiveAppUrl = (parsed.data.applicationUrl ?? "").trim();
+  if (!effectiveAppUrl && ghSnapshot?.homepage) {
+    const homepageCheck = validateUrlSyntaxAndHost(ghSnapshot.homepage, {
+      allowLocalTargets: allowLocal,
+    });
+    if (homepageCheck.allowed) {
+      effectiveAppUrl = ghSnapshot.homepage;
+    }
   }
 
-  // Seamlessly fetch GitHub metadata & README in parallel before inserting project
-  const ghSnapshot = await fetchGitHubRepoSnapshot(parsed.data.githubUrl, {
-    includeReadme: true,
-    timeoutMs: 3500,
-  });
+  if (effectiveAppUrl) {
+    const urlCheck = validateUrlSyntaxAndHost(effectiveAppUrl, {
+      allowLocalTargets: allowLocal,
+    });
+    if (!urlCheck.allowed) {
+      return jsonError(
+        `Target URL rejected by SSRF guard: ${urlCheck.reason}`,
+        400,
+      );
+    }
+  }
 
   const resolvedDescription =
     parsed.data.description.trim() || ghSnapshot?.description || "";
@@ -70,8 +85,8 @@ export async function POST(req: Request) {
       owner_id: auth.user.id,
       name: parsed.data.name,
       description: resolvedDescription,
-      application_url: parsed.data.applicationUrl,
-      github_url: ghSnapshot?.htmlUrl ?? parsed.data.githubUrl,
+      application_url: effectiveAppUrl,
+      github_url: ghSnapshot?.htmlUrl ?? (parsed.data.githubUrl || null),
     })
     .select("*")
     .single();
@@ -94,12 +109,14 @@ export async function POST(req: Request) {
         )
       : Promise.resolve({ error: null });
 
-  const scanPromise = auth.supabase.from("page_scans").insert({
-    project_id: project.id,
-    requested_by: auth.user.id,
-    target_url: parsed.data.applicationUrl,
-    status: "queued",
-  });
+  const scanPromise = effectiveAppUrl
+    ? auth.supabase.from("page_scans").insert({
+        project_id: project.id,
+        requested_by: auth.user.id,
+        target_url: effectiveAppUrl,
+        status: "queued",
+      })
+    : Promise.resolve({ error: new Error("no_app_url") });
 
   const [claimsRes, scanRes] = await Promise.all([claimsPromise, scanPromise]);
 
@@ -107,7 +124,7 @@ export async function POST(req: Request) {
     {
       project,
       autoImportedClaimsCount: claimsRes.error ? 0 : suggested.length,
-      initialScanQueued: !scanRes.error,
+      initialScanQueued: Boolean(effectiveAppUrl) && !scanRes.error,
       githubRepo: ghSnapshot
         ? {
             fullName: ghSnapshot.fullName,
