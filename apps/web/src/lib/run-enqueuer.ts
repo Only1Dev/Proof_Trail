@@ -40,22 +40,6 @@ export async function enqueueProjectVerificationRun(
     };
   }
 
-  // Enforce per-project active run cap (<= 2 active verification runs)
-  const { count: activeCount } = await input.supabase
-    .from("verification_runs")
-    .select("id", { count: "exact", head: true })
-    .eq("project_id", input.projectId)
-    .in("status", ["queued", "running"]);
-
-  if ((activeCount ?? 0) >= 2) {
-    return {
-      ok: false,
-      status: 429,
-      error:
-        "Active verification run limit reached (max 2 queued/running per project). Please wait for current runs to complete.",
-    };
-  }
-
   let testQuery = input.supabase
     .from("test_cases")
     .select("*")
@@ -66,7 +50,28 @@ export async function enqueueProjectVerificationRun(
     testQuery = testQuery.in("id", input.testCaseIds);
   }
 
-  const { data: tests, error: testsErr } = await testQuery.order("created_at");
+  // Batch active count, enabled tests, and project GitHub metadata in parallel
+  const [{ count: activeCount }, { data: tests, error: testsErr }, projRes] = await Promise.all([
+    input.supabase
+      .from("verification_runs")
+      .select("id", { count: "exact", head: true })
+      .eq("project_id", input.projectId)
+      .in("status", ["queued", "running"]),
+    testQuery.order("created_at"),
+    !input.gitSha
+      ? input.supabase.from("projects").select("github_url").eq("id", input.projectId).maybeSingle()
+      : Promise.resolve({ data: null }),
+  ]);
+
+  if ((activeCount ?? 0) >= 2) {
+    return {
+      ok: false,
+      status: 429,
+      error:
+        "Active verification run limit reached (max 2 queued/running per project). Please wait for current runs to complete.",
+    };
+  }
+
   if (testsErr) return { ok: false, status: 500, error: testsErr.message };
   if (!tests || tests.length === 0) {
     return {
@@ -79,19 +84,11 @@ export async function enqueueProjectVerificationRun(
   let pinnedGitSha = input.gitSha ?? null;
   let pinnedGitRef = input.gitRef ?? null;
 
-  if (!pinnedGitSha) {
-    const { data: projRow } = await input.supabase
-      .from("projects")
-      .select("github_url")
-      .eq("id", input.projectId)
-      .maybeSingle();
-
-    if (projRow?.github_url) {
-      const gh = await fetchGitHubRepoSnapshot(projRow.github_url, { timeoutMs: 2500 });
-      if (gh?.headSha) {
-        pinnedGitSha = gh.headSha;
-        pinnedGitRef = pinnedGitRef ?? `refs/heads/${gh.defaultBranch}`;
-      }
+  if (!pinnedGitSha && projRes?.data?.github_url) {
+    const gh = await fetchGitHubRepoSnapshot(projRes.data.github_url, { timeoutMs: 2500 });
+    if (gh?.headSha) {
+      pinnedGitSha = gh.headSha;
+      pinnedGitRef = pinnedGitRef ?? `refs/heads/${gh.defaultBranch}`;
     }
   }
 

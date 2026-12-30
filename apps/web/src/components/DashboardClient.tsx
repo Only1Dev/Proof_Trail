@@ -73,15 +73,15 @@ export function DashboardClient({
     <div className="space-y-8">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">Verification Dashboard</h1>
-          <p className="mt-1 text-sm text-slate-600">
-            Track product claims, Playwright test coverage, and shareable evidence reports.
+          <h1 className="text-2xl font-bold text-stone-900">Verification Dashboard</h1>
+          <p className="mt-1 text-sm text-stone-600">
+            Connect a live deployed URL and GitHub repository to track claims, Playwright runs, and shareable evidence.
           </p>
         </div>
         <button
           type="button"
           onClick={() => setShowForm((s) => !s)}
-          className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"
+          className="inline-flex items-center gap-2 rounded-xl bg-stone-900 px-4 py-2 text-sm font-semibold text-amber-50 shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:bg-stone-800 hover:shadow"
         >
           <Plus className="h-4 w-4" />
           New Project
@@ -90,52 +90,55 @@ export function DashboardClient({
 
       {/* Global Coverage Cards */}
       <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
-        <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <div className="text-xs font-medium text-slate-500">Projects</div>
-          <div className="mt-1 text-2xl font-bold text-slate-900">{projects.length}</div>
+        <div className="ivory-card p-4">
+          <div className="text-xs font-medium text-stone-500">Projects</div>
+          <div className="mt-1 text-2xl font-bold text-stone-900">{projects.length}</div>
         </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <div className="text-xs font-medium text-slate-500">Total Claims</div>
-          <div className="mt-1 text-2xl font-bold text-slate-900">{totals.totalClaims}</div>
+        <div className="ivory-card p-4">
+          <div className="text-xs font-medium text-stone-500">Total Claims</div>
+          <div className="mt-1 text-2xl font-bold text-stone-900">{totals.totalClaims}</div>
         </div>
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4">
-          <div className="text-xs font-medium text-emerald-700">Verified</div>
-          <div className="mt-1 text-2xl font-bold text-emerald-900">{totals.verifiedClaims}</div>
+        <div className="rounded-2xl border border-emerald-200/80 bg-emerald-50/70 p-4 backdrop-blur-sm">
+          <div className="text-xs font-medium text-emerald-800">Verified</div>
+          <div className="mt-1 text-2xl font-bold text-emerald-950">{totals.verifiedClaims}</div>
         </div>
-        <div className="rounded-xl border border-rose-200 bg-rose-50/50 p-4">
-          <div className="text-xs font-medium text-rose-700">Failed</div>
-          <div className="mt-1 text-2xl font-bold text-rose-900">{totals.failedClaims}</div>
+        <div className="rounded-2xl border border-rose-200/80 bg-rose-50/70 p-4 backdrop-blur-sm">
+          <div className="text-xs font-medium text-rose-800">Failed</div>
+          <div className="mt-1 text-2xl font-bold text-rose-950">{totals.failedClaims}</div>
         </div>
-        <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-          <div className="text-xs font-medium text-slate-600">Untested</div>
-          <div className="mt-1 text-2xl font-bold text-slate-900">{totals.untestedClaims}</div>
+        <div className="ivory-card p-4">
+          <div className="text-xs font-medium text-stone-600">Untested</div>
+          <div className="mt-1 text-2xl font-bold text-stone-900">{totals.untestedClaims}</div>
         </div>
-        <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-4">
-          <div className="text-xs font-medium text-blue-700">Claim Coverage</div>
-          <div className="mt-1 text-2xl font-bold text-blue-900">{totals.verifiedPercentage}%</div>
+        <div className="rounded-2xl border border-amber-300/80 bg-amber-50/80 p-4 backdrop-blur-sm">
+          <div className="text-xs font-medium text-amber-900">Claim Coverage</div>
+          <div className="mt-1 text-2xl font-bold text-amber-950">{totals.verifiedPercentage}%</div>
         </div>
       </div>
 
       {showForm && (
         <form
           onSubmit={handleCreateProject}
-          className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm"
+          className="ivory-card animate-fade-up p-6"
         >
-          <h2 className="text-lg font-semibold text-slate-900">Create Verification Project</h2>
+          <h2 className="text-lg font-semibold text-stone-900">Create Verification Project</h2>
+          <p className="mt-1 text-xs text-stone-600">
+            Enter both your live URL and GitHub repository — PROOFTRAIL automatically imports claims from your README, pins your commit SHA, and queues an initial page scan.
+          </p>
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
             <div>
-              <label className="block text-sm font-medium text-slate-700">Project Name</label>
+              <label className="block text-sm font-medium text-stone-700">Project Name</label>
               <input
                 type="text"
                 required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="JIIT EventHub"
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="mt-1 w-full rounded-lg border border-[#dfd5c5] bg-[#faf7f2] px-3 py-2 text-sm focus:border-amber-700 focus:outline-none"
               />
             </div>
             <div>
-              <label className="block text-sm font-medium text-slate-700">
+              <label className="block text-sm font-medium text-stone-700">
                 Deployed Application URL
               </label>
               <input
@@ -144,29 +147,32 @@ export function DashboardClient({
                 value={applicationUrl}
                 onChange={(e) => setApplicationUrl(e.target.value)}
                 placeholder="https://your-app.vercel.app"
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="mt-1 w-full rounded-lg border border-[#dfd5c5] bg-[#faf7f2] px-3 py-2 text-sm focus:border-amber-700 focus:outline-none"
               />
             </div>
             <div className="sm:col-span-2">
-              <label className="block text-sm font-medium text-slate-700">Description</label>
+              <label className="block text-sm font-medium text-stone-700">
+                GitHub Repository URL
+              </label>
+              <input
+                type="url"
+                required
+                value={githubUrl}
+                onChange={(e) => setGithubUrl(e.target.value)}
+                placeholder="https://github.com/owner/repo"
+                className="mt-1 w-full rounded-lg border border-[#dfd5c5] bg-[#faf7f2] px-3 py-2 text-sm focus:border-amber-700 focus:outline-none"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-sm font-medium text-stone-700">
+                Description (auto-filled from GitHub if left blank)
+              </label>
               <input
                 type="text"
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="Campus event management app with registration and export flows"
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-            </div>
-            <div className="sm:col-span-2">
-              <label className="block text-sm font-medium text-slate-700">
-                GitHub Repository URL (Optional)
-              </label>
-              <input
-                type="url"
-                value={githubUrl}
-                onChange={(e) => setGithubUrl(e.target.value)}
-                placeholder="https://github.com/org/repo"
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="mt-1 w-full rounded-lg border border-[#dfd5c5] bg-[#faf7f2] px-3 py-2 text-sm focus:border-amber-700 focus:outline-none"
               />
             </div>
           </div>
@@ -181,14 +187,14 @@ export function DashboardClient({
             <button
               type="submit"
               disabled={submitting}
-              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
+              className="rounded-xl bg-stone-900 px-4 py-2 text-sm font-semibold text-amber-50 transition-all hover:bg-stone-800 disabled:opacity-60"
             >
-              {submitting ? "Creating..." : "Create Project"}
+              {submitting ? "Connecting Repo & Scanning..." : "Create & Auto-Setup Project"}
             </button>
             <button
               type="button"
               onClick={() => setShowForm(false)}
-              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              className="rounded-xl border border-[#dfd5c5] px-4 py-2 text-sm font-medium text-stone-700 hover:bg-amber-50"
             >
               Cancel
             </button>
@@ -198,9 +204,9 @@ export function DashboardClient({
 
       {/* Projects Grid */}
       <section className="space-y-3">
-        <h2 className="text-lg font-semibold text-slate-900">Your Projects</h2>
+        <h2 className="text-lg font-semibold text-stone-900">Your Projects</h2>
         {projects.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-600">
+          <div className="ivory-card border-dashed p-8 text-center text-sm text-stone-600">
             No projects yet. Create one above to start mapping feature claims to Playwright evidence.
           </div>
         ) : (
@@ -208,7 +214,7 @@ export function DashboardClient({
             {projects.map((proj) => (
               <div
                 key={proj.id}
-                className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 shadow-sm"
+                className="ivory-card-hover flex flex-col justify-between p-5"
               >
                 <div>
                   <div className="flex items-start justify-between gap-3">

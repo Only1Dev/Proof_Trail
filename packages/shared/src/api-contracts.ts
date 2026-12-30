@@ -12,12 +12,10 @@ export const CreateProjectSchema = z.object({
   githubUrl: z
     .string()
     .trim()
-    .url()
-    .refine((u) => u.startsWith("https://github.com/"), {
-      message: "GitHub URL must start with https://github.com/",
-    })
-    .optional()
-    .or(z.literal("")),
+    .url({ message: "GitHub Repository URL must be a valid URL." })
+    .refine((u) => /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+/i.test(u), {
+      message: "GitHub URL must be a repository link like https://github.com/owner/repo",
+    }),
 });
 
 export const ClaimPrioritySchema = z.enum(["critical", "high", "medium", "low"]);

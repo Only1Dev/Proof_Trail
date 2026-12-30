@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ArrowDown, ArrowUp, Plus, Radar, Save, Sparkles, Trash2 } from "lucide-react";
 import {
   ALLOWED_ROLES,
@@ -114,6 +114,23 @@ export function TestBuilderClient({
   const [draftingAi, setDraftingAi] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
   const [aiNotice, setAiNotice] = useState<string | null>(null);
+
+  // Load latest completed live page scan automatically if one was queued on project creation
+  useEffect(() => {
+    let active = true;
+    fetch(`/api/projects/${projectId}/scan`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!active || !data?.scan) return;
+        if (data.scan.status === "completed" && data.scan.result_json) {
+          setScanResult(data.scan.result_json as PageScanResult);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [projectId]);
 
   function elementToStep(el: ScannedElement): TestStep {
     const target = el.target as TargetLocator;
@@ -539,7 +556,7 @@ export function TestBuilderClient({
       {/* Discovery & AI Assistant */}
       <div className="grid gap-4 lg:grid-cols-2">
         {/* Zero-AI Live Page Element Scanner */}
-        <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
+        <section className="ivory-card p-5 space-y-3">
           <div>
             <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900">
               <Radar className="h-4 w-4 text-emerald-700" /> Live Page Element Scanner (Zero AI)
@@ -605,7 +622,7 @@ export function TestBuilderClient({
         </section>
 
         {/* Optional Gemini Step Drafter */}
-        <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
+        <section className="ivory-card p-5 space-y-3">
           <div>
             <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900">
               <Sparkles className="h-4 w-4 text-blue-600" /> Optional Gemini Step Drafter

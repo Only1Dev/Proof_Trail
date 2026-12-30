@@ -20,9 +20,14 @@ export async function scanLivePageElements(input: {
   try {
     const page = await context.newPage();
 
-    // Prevent SSRF on HTTP/meta navigation redirects
+    // Prevent SSRF on HTTP/meta navigation redirects and block heavy assets for fast scans
     await page.route("**/*", async (route) => {
       const req = route.request();
+      const resourceType = req.resourceType();
+      if (resourceType === "image" || resourceType === "media" || resourceType === "font") {
+        await route.abort();
+        return;
+      }
       if (req.isNavigationRequest()) {
         try {
           await assertSafeTargetUrl(req.url(), input.securityOptions);

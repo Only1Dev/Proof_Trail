@@ -4,10 +4,36 @@
 
 :root {
   color-scheme: light;
+  --ivory-bg: #faf7f2;
+  --ivory-surface: rgba(255, 253, 249, 0.88);
+  --ivory-border: #e7dfd1;
+  --ivory-ink: #1c1917;
 }
 
 body {
-  background-color: #f8fafc;
-  color: #0f172a;
+  background-color: var(--ivory-bg);
+  background-image:
+    radial-gradient(circle at 12% 10%, rgba(245, 217, 166, 0.28), transparent 38%),
+    radial-gradient(circle at 86% 14%, rgba(233, 214, 186, 0.26), transparent 42%),
+    radial-gradient(circle at 50% 92%, rgba(238, 224, 198, 0.22), transparent 45%);
+  color: var(--ivory-ink);
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+@layer components {
+  .ivory-card {
+    @apply rounded-2xl border border-[#e7dfd1] bg-[#fffdf9]/90 shadow-[0_6px_24px_-12px_rgba(92,70,38,0.12)] backdrop-blur-sm transition-all duration-200;
+  }
+
+  .ivory-card-hover {
+    @apply ivory-card hover:-translate-y-0.5 hover:border-[#d6c8b2] hover:shadow-[0_14px_32px_-14px_rgba(92,70,38,0.18)];
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-twinkle,
+  .animate-float-slow,
+  .animate-fade-up {
+    animation: none !important;
+  }
 }

@@ -147,12 +147,22 @@ export function extractSuggestedClaimsFromReadme(
   return suggestions;
 }
 
+const REPO_CACHE_TTL_MS = 60_000;
+const MAX_CACHE_ENTRIES = 100;
+const repoSnapshotCache = new Map<string, { expiresAt: number; value: GitHubRepoSnapshot }>();
+
 export async function fetchGitHubRepoSnapshot(
   githubUrl: string | null | undefined,
   options: { timeoutMs?: number; includeReadme?: boolean } = {},
 ): Promise<GitHubRepoSnapshot | null> {
   const parsed = parseGitHubRepoUrl(githubUrl);
   if (!parsed) return null;
+
+  const cacheKey = `${parsed.canonicalUrl}:${options.includeReadme ? "readme" : "meta"}`;
+  const cached = repoSnapshotCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.value;
+  }
 
   const timeoutMs = options.timeoutMs ?? 3500;
   const headers: Record<string, string> = {
@@ -212,7 +222,7 @@ export async function fetchGitHubRepoSnapshot(
     headSha = commitData?.sha ?? null;
     readmeMarkdown = readmeText;
 
-    return {
+    const snapshot: GitHubRepoSnapshot = {
       owner: parsed.owner,
       repo: parsed.repo,
       fullName: repoJson.full_name ?? `${parsed.owner}/${parsed.repo}`,
@@ -224,6 +234,17 @@ export async function fetchGitHubRepoSnapshot(
       pushedAt: repoJson.pushed_at ?? null,
       readmeMarkdown,
     };
+
+    if (repoSnapshotCache.size >= MAX_CACHE_ENTRIES) {
+      const oldestKey = repoSnapshotCache.keys().next().value;
+      if (oldestKey) repoSnapshotCache.delete(oldestKey);
+    }
+    repoSnapshotCache.set(cacheKey, {
+      expiresAt: Date.now() + REPO_CACHE_TTL_MS,
+      value: snapshot,
+    });
+
+    return snapshot;
   } catch {
     return null;
   }

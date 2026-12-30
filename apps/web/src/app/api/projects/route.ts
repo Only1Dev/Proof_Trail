@@ -1,7 +1,11 @@
 import { NextResponse } from "next/server";
 import { CreateProjectSchema, validateUrlSyntaxAndHost } from "@prooftrail/shared";
 import { jsonError, requireAuthenticatedUser } from "@/lib/api-helpers";
-import { buildProjectVerificationView } from "@/lib/report-builder";
+import {
+  extractSuggestedClaimsFromReadme,
+  fetchGitHubRepoSnapshot,
+} from "@/lib/github";
+import { buildDashboardProjectsSummary } from "@/lib/report-builder";
 
 export async function GET() {
   const auth = await requireAuthenticatedUser();
@@ -15,15 +19,11 @@ export async function GET() {
 
   if (error) return jsonError(error.message, 500);
 
-  const enriched = await Promise.all(
-    (projects ?? []).map(async (p) => {
-      const view = await buildProjectVerificationView(auth.supabase, p.id);
-      return {
-        ...p,
-        coverage: view?.payload.coverage ?? null,
-      };
-    }),
-  );
+  const summary = await buildDashboardProjectsSummary(auth.supabase, projects ?? []);
+  const enriched = (projects ?? []).map((p) => ({
+    ...p,
+    coverage: summary.coverageByProject.get(p.id) ?? null,
+  }));
 
   return NextResponse.json({ projects: enriched });
 }
@@ -55,19 +55,67 @@ export async function POST(req: Request) {
     );
   }
 
-  const { data, error } = await auth.supabase
+  // Seamlessly fetch GitHub metadata & README in parallel before inserting project
+  const ghSnapshot = await fetchGitHubRepoSnapshot(parsed.data.githubUrl, {
+    includeReadme: true,
+    timeoutMs: 3500,
+  });
+
+  const resolvedDescription =
+    parsed.data.description.trim() || ghSnapshot?.description || "";
+
+  const { data: project, error } = await auth.supabase
     .from("projects")
     .insert({
       owner_id: auth.user.id,
       name: parsed.data.name,
-      description: parsed.data.description,
+      description: resolvedDescription,
       application_url: parsed.data.applicationUrl,
-      github_url: parsed.data.githubUrl || null,
+      github_url: ghSnapshot?.htmlUrl ?? parsed.data.githubUrl,
     })
     .select("*")
     .single();
 
   if (error) return jsonError(error.message, 500);
 
-  return NextResponse.json({ project: data }, { status: 201 });
+  // Seamless integration: auto-seed README claims and queue initial live page scan in parallel
+  const suggested = extractSuggestedClaimsFromReadme(ghSnapshot?.readmeMarkdown, 6);
+  const claimsPromise =
+    suggested.length > 0
+      ? auth.supabase.from("claims").insert(
+          suggested.map((s, idx) => ({
+            project_id: project.id,
+            code: `C${idx + 1}`,
+            title: s.title,
+            description: s.description,
+            expected_behaviour: s.expectedBehaviour,
+            priority: s.priority,
+          })),
+        )
+      : Promise.resolve({ error: null });
+
+  const scanPromise = auth.supabase.from("page_scans").insert({
+    project_id: project.id,
+    requested_by: auth.user.id,
+    target_url: parsed.data.applicationUrl,
+    status: "queued",
+  });
+
+  const [claimsRes, scanRes] = await Promise.all([claimsPromise, scanPromise]);
+
+  return NextResponse.json(
+    {
+      project,
+      autoImportedClaimsCount: claimsRes.error ? 0 : suggested.length,
+      initialScanQueued: !scanRes.error,
+      githubRepo: ghSnapshot
+        ? {
+            fullName: ghSnapshot.fullName,
+            defaultBranch: ghSnapshot.defaultBranch,
+            headSha: ghSnapshot.headSha,
+          }
+        : null,
+    },
+    { status: 201 },
+  );
 }
