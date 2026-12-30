@@ -27,6 +27,7 @@ interface DiagnosticFinding {
 }
 
 function deriveFindingsForRun(run: {
+  status?: string;
   errorSummary: string | null;
   errorCategory: string;
   consoleErrors: ConsoleErrorEntry[];
@@ -73,10 +74,14 @@ function deriveFindingsForRun(run: {
     });
   }
 
-  // 4. Bot challenge / Cloudflare anti-bot gate
-  const hasBotChallenge = run.failedRequests.some((r) =>
-    /challenges\.cloudflare\.com|hcaptcha|recaptcha|turnstile/i.test(r.url),
-  );
+  // 4. Bot challenge / Cloudflare anti-bot gate (only when the run did not pass and wasn't just an aborted iframe)
+  const hasBotChallenge =
+    run.status !== "passed" &&
+    run.failedRequests.some(
+      (r) =>
+        /challenges\.cloudflare\.com|hcaptcha|turnstile/i.test(r.url) &&
+        r.reason !== "net::ERR_ABORTED",
+    );
   if (hasBotChallenge) {
     findings.push({
       severity: "warning",
