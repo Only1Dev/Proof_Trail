@@ -5,12 +5,21 @@ import { ShieldCheck, Sparkles } from "lucide-react";
 
 const SESSION_KEY = "prooftrail_intro_seen_v1";
 
+const LOADING_MESSAGES = [
+  "Loading backend...",
+  "Connecting verification ledger...",
+  "Initializing Playwright engine...",
+  "Preparing evidence workspace...",
+];
+
 /**
- * Brief dark-cosmos opening splash using starlight.mp4 in its native dark setting,
+ * 3-second dark-cosmos opening loader using starlight.mp4 in its native dark setting,
  * then dissolves smoothly into the clean Warm Ivory workspace.
  */
 export function CosmicSplash() {
   const [phase, setPhase] = useState<"hidden" | "visible" | "fading">("hidden");
+  const [progress, setProgress] = useState(0);
+  const [stepIndex, setStepIndex] = useState(0);
 
   useEffect(() => {
     try {
@@ -21,9 +30,30 @@ export function CosmicSplash() {
       sessionStorage.setItem(SESSION_KEY, "1");
       setPhase("visible");
 
-      const fadeTimer = setTimeout(() => setPhase("fading"), 1350);
-      const hideTimer = setTimeout(() => setPhase("hidden"), 1850);
+      const totalMs = 3000;
+      const start = performance.now();
+      let rafId = 0;
+
+      const tick = (now: number) => {
+        const elapsed = now - start;
+        const pct = Math.min(100, Math.round((elapsed / totalMs) * 100));
+        setProgress(pct);
+        const idx = Math.min(
+          LOADING_MESSAGES.length - 1,
+          Math.floor((elapsed / totalMs) * LOADING_MESSAGES.length),
+        );
+        setStepIndex(idx);
+        if (elapsed < totalMs) {
+          rafId = requestAnimationFrame(tick);
+        }
+      };
+
+      rafId = requestAnimationFrame(tick);
+
+      const fadeTimer = setTimeout(() => setPhase("fading"), 3000);
+      const hideTimer = setTimeout(() => setPhase("hidden"), 3500);
       return () => {
+        cancelAnimationFrame(rafId);
         clearTimeout(fadeTimer);
         clearTimeout(hideTimer);
       };
@@ -50,7 +80,7 @@ export function CosmicSplash() {
       />
       <div className="absolute inset-0 bg-gradient-to-b from-black/45 via-black/35 to-[#0a0806]/85" />
 
-      <div className="relative z-10 flex flex-col items-center px-6 text-center">
+      <div className="relative z-10 flex w-full max-w-xs flex-col items-center px-6 text-center">
         <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-amber-300/35 bg-amber-500/15 text-amber-200 shadow-[0_0_40px_rgba(245,158,11,0.3)] backdrop-blur-md">
           <ShieldCheck className="h-7 w-7" />
         </div>
@@ -61,16 +91,19 @@ export function CosmicSplash() {
         <p className="mt-1.5 text-xs tracking-wide text-amber-100/75 uppercase">
           Claim-to-Evidence Verification Ledger
         </p>
-        <div className="mt-5 h-1 w-40 overflow-hidden rounded-full bg-white/15">
-          <div className="h-full w-full origin-left animate-pulse rounded-full bg-gradient-to-r from-amber-500 via-amber-200 to-amber-500" />
+
+        <div className="mt-6 w-full space-y-2">
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/15">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-amber-500 via-amber-200 to-amber-400 transition-[width] duration-75 ease-out"
+              style={{ width: `${progress}%` }}
+            />
+          </div>
+          <div className="flex items-center justify-between text-[11px] font-medium text-amber-100/80">
+            <span>{LOADING_MESSAGES[stepIndex]}</span>
+            <span className="font-mono text-amber-200/90">{progress}%</span>
+          </div>
         </div>
-        <button
-          type="button"
-          onClick={() => setPhase("hidden")}
-          className="mt-5 text-[11px] font-medium text-amber-200/70 underline-offset-4 hover:text-amber-100 hover:underline"
-        >
-          Skip intro
-        </button>
       </div>
     </div>
   );
