@@ -768,7 +768,10 @@ export async function POST(
             .eq("id", scanIdToWait)
             .maybeSingle();
           if (polled?.status === "completed" && polled.result_json) {
-            result = polled.result_json as PageScanResult;
+            const polledResult = polled.result_json as PageScanResult;
+            if (!isBotChallengeScan(polledResult)) {
+              result = polledResult;
+            }
             break;
           }
           if (polled?.status === "failed") break;
@@ -776,7 +779,8 @@ export async function POST(
       }
     }
     if (!result) {
-      result = await fetchQuickPageContext(appUrl);
+      const quick = await fetchQuickPageContext(appUrl);
+      result = isBotChallengeScan(quick) ? null : quick;
     }
     return result;
   }
@@ -791,6 +795,15 @@ export async function POST(
     claims[0].title === "Application loads and renders primary UI";
 
   if (regenerate) {
+    // Always acquire a clean fresh scan BEFORE deleting existing tests/claims
+    // so a transient 429 or bot challenge never wipes out previously good tests.
+    cachedScan = await obtainScanResult(true);
+    if (!cachedScan && (existingTests ?? []).length > 0) {
+      return jsonError(
+        "Fresh scan was blocked, rate-limited, or timed out on the target host. Your existing claims and tests were kept intact — wait a few seconds and try again.",
+        409,
+      );
+    }
     await auth.supabase.from("test_cases").delete().eq("project_id", projectId);
     if (onlyStubClaim) {
       await auth.supabase.from("claims").delete().eq("project_id", projectId);
@@ -802,7 +815,9 @@ export async function POST(
   // and generate 3-5 realistic web-verifiable claims + grounded Playwright tests,
   // falling back cleanly to deterministic scan discovery if Gemini is unavailable.
   if (claims.length === 0) {
-    cachedScan = await obtainScanResult(regenerate);
+    if (cachedScan === undefined) {
+      cachedScan = await obtainScanResult(false);
+    }
     const aiDiscovered = await discoverClaimsAndTestsWithGemini({
       applicationUrl: appUrl,
       scan: cachedScan,
