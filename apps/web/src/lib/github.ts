@@ -1,0 +1,230 @@
+export interface ParsedGitHubRepo {
+  owner: string;
+  repo: string;
+  canonicalUrl: string;
+}
+
+export interface SuggestedClaimDraft {
+  title: string;
+  description: string;
+  expectedBehaviour: string;
+  priority: "critical" | "high" | "medium" | "low";
+}
+
+export interface GitHubRepoSnapshot {
+  owner: string;
+  repo: string;
+  fullName: string;
+  htmlUrl: string;
+  description: string;
+  defaultBranch: string;
+  headSha: string | null;
+  stars: number;
+  pushedAt: string | null;
+  readmeMarkdown: string | null;
+}
+
+const SEGMENT_RE = /^[A-Za-z0-9._-]+$/;
+
+export function parseGitHubRepoUrl(rawUrl: string | null | undefined): ParsedGitHubRepo | null {
+  if (!rawUrl || typeof rawUrl !== "string") return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    return null;
+  }
+
+  if (parsed.protocol !== "https:" || parsed.hostname.toLowerCase() !== "github.com") {
+    return null;
+  }
+
+  const parts = parsed.pathname
+    .split("/")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (parts.length < 2) return null;
+
+  const owner = parts[0];
+  const repo = parts[1].replace(/\.git$/i, "");
+  if (!owner || !repo || !SEGMENT_RE.test(owner) || !SEGMENT_RE.test(repo)) {
+    return null;
+  }
+
+  return {
+    owner,
+    repo,
+    canonicalUrl: `https://github.com/${owner}/${repo}`,
+  };
+}
+
+const NOISE_HEADINGS = new Set([
+  "installation",
+  "install",
+  "setup",
+  "prerequisites",
+  "license",
+  "contributing",
+  "acknowledgements",
+  "acknowledgments",
+  "table of contents",
+  "tech stack",
+  "environment variables",
+  "getting started",
+]);
+
+function stripMarkdownFormatting(text: string): string {
+  return text
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/[`*_~]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Deterministic zero-AI parser that extracts verifiable feature claim candidates
+ * from README feature bullets and section headings.
+ */
+export function extractSuggestedClaimsFromReadme(
+  markdown: string | null | undefined,
+  maxItems = 8,
+): SuggestedClaimDraft[] {
+  if (!markdown) return [];
+
+  const lines = markdown.split(/\r?\n/);
+  const suggestions: SuggestedClaimDraft[] = [];
+  const seen = new Set<string>();
+  let currentSection = "";
+  let inFeatureSection = false;
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    const headingMatch = line.match(/^#{1,4}\s+(.+)$/);
+    if (headingMatch) {
+      currentSection = stripMarkdownFormatting(headingMatch[1]);
+      const lower = currentSection.toLowerCase();
+      inFeatureSection =
+        lower.includes("feature") ||
+        lower.includes("capabilit") ||
+        lower.includes("workflow") ||
+        lower.includes("what it does") ||
+        lower.includes("functionality");
+      continue;
+    }
+
+    const bulletMatch = line.match(/^(?:[-*]|\d+\.)\s+(.+)$/);
+    if (!bulletMatch) continue;
+
+    const lowerSection = currentSection.toLowerCase();
+    if (NOISE_HEADINGS.has(lowerSection) && !inFeatureSection) {
+      continue;
+    }
+
+    const clean = stripMarkdownFormatting(bulletMatch[1]);
+    if (clean.length < 12 || clean.length > 180) continue;
+
+    // Split "Feature Name: description" or "Feature Name - description"
+    const splitMatch = clean.match(/^([^:—-]{4,60})\s*[:—-]\s*(.{8,})$/);
+    const title = (splitMatch ? splitMatch[1] : clean.slice(0, 72)).trim();
+    const detail = (splitMatch ? splitMatch[2] : clean).trim();
+
+    const dedupeKey = title.toLowerCase();
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+
+    if (inFeatureSection || splitMatch || suggestions.length < 4) {
+      suggestions.push({
+        title: title.slice(0, 150),
+        description: currentSection ? `From README (${currentSection})` : "Extracted from README",
+        expectedBehaviour: `${detail.slice(0, 220)}`,
+        priority: suggestions.length < 2 ? "high" : "medium",
+      });
+    }
+
+    if (suggestions.length >= maxItems) break;
+  }
+
+  return suggestions;
+}
+
+export async function fetchGitHubRepoSnapshot(
+  githubUrl: string | null | undefined,
+  options: { timeoutMs?: number; includeReadme?: boolean } = {},
+): Promise<GitHubRepoSnapshot | null> {
+  const parsed = parseGitHubRepoUrl(githubUrl);
+  if (!parsed) return null;
+
+  const timeoutMs = options.timeoutMs ?? 3500;
+  const headers: Record<string, string> = {
+    Accept: "application/vnd.github+json",
+    "User-Agent": "ProofTrail-Verifier/1.0",
+  };
+  if (process.env.GITHUB_TOKEN) {
+    headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+  }
+
+  try {
+    const repoRes = await fetch(
+      `https://api.github.com/repos/${parsed.owner}/${parsed.repo}`,
+      { headers, signal: AbortSignal.timeout(timeoutMs), cache: "no-store" },
+    );
+    if (!repoRes.ok) return null;
+
+    const repoJson = (await repoRes.json()) as {
+      full_name?: string;
+      html_url?: string;
+      description?: string | null;
+      default_branch?: string;
+      stargazers_count?: number;
+      pushed_at?: string | null;
+    };
+
+    const defaultBranch = repoJson.default_branch ?? "main";
+    let headSha: string | null = null;
+    let readmeMarkdown: string | null = null;
+
+    const commitPromise = fetch(
+      `https://api.github.com/repos/${parsed.owner}/${parsed.repo}/commits/${encodeURIComponent(defaultBranch)}`,
+      { headers, signal: AbortSignal.timeout(timeoutMs), cache: "no-store" },
+    )
+      .then(async (r) => (r.ok ? ((await r.json()) as { sha?: string }) : null))
+      .catch(() => null);
+
+    const readmePromise = options.includeReadme
+      ? fetch(
+          `https://api.github.com/repos/${parsed.owner}/${parsed.repo}/readme`,
+          { headers, signal: AbortSignal.timeout(timeoutMs), cache: "no-store" },
+        )
+          .then(async (r) => {
+            if (!r.ok) return null;
+            const data = (await r.json()) as { content?: string; encoding?: string };
+            if (data.content && data.encoding === "base64") {
+              return Buffer.from(data.content.replace(/\s+/g, ""), "base64")
+                .toString("utf8")
+                .slice(0, 12000);
+            }
+            return null;
+          })
+          .catch(() => null)
+      : Promise.resolve(null);
+
+    const [commitData, readmeText] = await Promise.all([commitPromise, readmePromise]);
+    headSha = commitData?.sha ?? null;
+    readmeMarkdown = readmeText;
+
+    return {
+      owner: parsed.owner,
+      repo: parsed.repo,
+      fullName: repoJson.full_name ?? `${parsed.owner}/${parsed.repo}`,
+      htmlUrl: repoJson.html_url ?? parsed.canonicalUrl,
+      description: repoJson.description ?? "",
+      defaultBranch,
+      headSha,
+      stars: repoJson.stargazers_count ?? 0,
+      pushedAt: repoJson.pushed_at ?? null,
+      readmeMarkdown,
+    };
+  } catch {
+    return null;
+  }
+}

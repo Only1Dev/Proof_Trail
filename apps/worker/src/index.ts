@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { executeTestRun } from "./executor.js";
+import { scanLivePageElements } from "./scanner.js";
 import { getSecurityOptionsFromEnv } from "./security.js";
 import { uploadEvidenceArtifacts } from "./storage.js";
 
@@ -41,6 +42,14 @@ interface ClaimedTestRunRow {
   target_url_snapshot: string;
   steps_snapshot_json: unknown;
 }
+
+interface ClaimedPageScanRow {
+  id: string;
+  project_id: string;
+  target_url: string;
+}
+
+let missingScanRpcWarned = false;
 
 const workerId = process.env.WORKER_ID ?? `worker-${process.pid}`;
 const pollIntervalMs = Number(process.env.POLL_INTERVAL_MS ?? 2000);
@@ -178,6 +187,43 @@ async function processRun(supabase: SupabaseClient, run: ClaimedTestRunRow): Pro
   }
 }
 
+async function processPageScan(supabase: SupabaseClient, scan: ClaimedPageScanRow): Promise<void> {
+  const securityOptions = getSecurityOptionsFromEnv();
+  console.log(`[worker:${workerId}] Claimed page scan ${scan.id} (${scan.target_url})`);
+
+  try {
+    const result = await scanLivePageElements({
+      targetUrl: scan.target_url,
+      securityOptions,
+      timeoutMs: 15000,
+    });
+    await supabase
+      .from("page_scans")
+      .update({
+        status: "completed",
+        result_json: result,
+        completed_at: new Date().toISOString(),
+        lease_expires_at: null,
+      })
+      .eq("id", scan.id);
+    console.log(
+      `[worker:${workerId}] Completed page scan ${scan.id} (${result.elements.length} elements)`,
+    );
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error(`[worker:${workerId}] Page scan ${scan.id} failed:`, msg);
+    await supabase
+      .from("page_scans")
+      .update({
+        status: "failed",
+        error_message: msg.slice(0, 800),
+        completed_at: new Date().toISOString(),
+        lease_expires_at: null,
+      })
+      .eq("id", scan.id);
+  }
+}
+
 async function main(): Promise<void> {
   const supabase = createServiceClient();
   console.log(
@@ -218,6 +264,31 @@ async function main(): Promise<void> {
         const claimed = data[0] as ClaimedTestRunRow;
         activeRuns += 1;
         void processRun(supabase, claimed).finally(() => {
+          activeRuns -= 1;
+        });
+        continue;
+      }
+
+      const { data: scanData, error: scanErr } = await supabase.rpc("claim_next_page_scan", {
+        p_worker_id: workerId,
+        p_lease_seconds: 45,
+      });
+
+      if (scanErr) {
+        if (scanErr.code === "PGRST202") {
+          if (!missingScanRpcWarned) {
+            console.warn(
+              `[worker:${workerId}] claim_next_page_scan RPC not installed yet (run 005_page_scans.sql to enable Live Page Scanner).`,
+            );
+            missingScanRpcWarned = true;
+          }
+        } else {
+          console.error(`[worker:${workerId}] claim_next_page_scan error:`, scanErr.message);
+        }
+      } else if (Array.isArray(scanData) && scanData.length > 0) {
+        const claimedScan = scanData[0] as ClaimedPageScanRow;
+        activeRuns += 1;
+        void processPageScan(supabase, claimedScan).finally(() => {
           activeRuns -= 1;
         });
         continue;

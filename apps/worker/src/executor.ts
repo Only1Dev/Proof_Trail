@@ -142,7 +142,7 @@ function classifyStepError(
   return { category: "infrastructure_error", runStatus: "inconclusive", message };
 }
 
-async function launchChromium(): Promise<{ browser: Browser; channel: string }> {
+export async function launchChromium(): Promise<{ browser: Browser; channel: string }> {
   const args = [
     "--disable-dev-shm-usage",
     "--no-sandbox",

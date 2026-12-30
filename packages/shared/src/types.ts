@@ -192,6 +192,34 @@ export interface PublicReportPayload {
     passedCount: number;
     failedCount: number;
     inconclusiveCount: number;
+    triggerSource?: "manual" | "github_actions";
+    gitSha?: string | null;
+    gitRef?: string | null;
   }>;
   limitationsNotice: string;
+}
+
+export interface ScannedElement {
+  kind: "button" | "link" | "input" | "select" | "heading" | "status" | "testId";
+  label: string;
+  suggestedAction: "click" | "fill" | "select" | "assertVisible" | "assertText";
+  target: {
+    role?: string;
+    name?: string;
+    label?: string;
+    placeholder?: string;
+    text?: string;
+    testId?: string;
+  };
+  sampleValue?: string;
+}
+
+export interface PageScanResult {
+  url: string;
+  finalUrl: string;
+  title: string;
+  scannedAt: string;
+  elements: ScannedElement[];
+  textSnippets: string[];
+  links: Array<{ text: string; href: string }>;
 }

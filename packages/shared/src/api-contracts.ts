@@ -80,3 +80,25 @@ export const CiTriggerSchema = z.object({
     .optional(),
   gitRef: z.string().trim().min(1).max(200).optional(),
 });
+
+export const RequestPageScanSchema = z.object({
+  pathOrUrl: z.string().trim().max(500).optional(),
+});
+
+export const DraftTestWithAiSchema = z.object({
+  claimId: z.string().uuid().optional(),
+  claimTitle: z.string().trim().min(3).max(160),
+  expectedBehaviour: z.string().trim().min(3).max(500),
+  pagePath: z.string().trim().max(300).optional(),
+  scannedElements: z
+    .array(
+      z.object({
+        kind: z.string(),
+        label: z.string(),
+        suggestedAction: z.string(),
+        target: z.record(z.unknown()),
+      }),
+    )
+    .max(80)
+    .optional(),
+});

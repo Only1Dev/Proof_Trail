@@ -20,7 +20,7 @@ export default async function NewTestPage({
 
   const { data: project } = await supabase
     .from("projects")
-    .select("id, name")
+    .select("id, name, application_url")
     .eq("id", id)
     .eq("owner_id", user.id)
     .maybeSingle();
@@ -28,7 +28,7 @@ export default async function NewTestPage({
 
   const { data: claims } = await supabase
     .from("claims")
-    .select("id, code, title")
+    .select("id, code, title, expected_behaviour")
     .eq("project_id", id)
     .order("code");
 
@@ -36,6 +36,7 @@ export default async function NewTestPage({
     <TestBuilderClient
       projectId={project.id}
       projectName={project.name}
+      applicationUrl={project.application_url}
       claims={claims ?? []}
     />
   );

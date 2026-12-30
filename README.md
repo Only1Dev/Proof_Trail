@@ -72,7 +72,7 @@ npm run demo:local
 
 ### 3. Configure Supabase & Environment Variables
 
-1. Run the SQL files in `supabase/migrations/` in order (`001_schema.sql`, `002_rls_and_storage.sql`, `003_worker_rpc.sql`, `004_ci_tokens.sql`) — or paste `supabase/COMBINED_SETUP.sql` — inside your Supabase SQL Editor.
+1. Run the SQL files in `supabase/migrations/` in order (`001_schema.sql`, `002_rls_and_storage.sql`, `003_worker_rpc.sql`, `004_ci_tokens.sql`, `005_page_scans.sql`) — or paste `supabase/COMBINED_SETUP.sql` — inside your Supabase SQL Editor.
 2. Copy `.env.example` into:
    - `apps/web/.env.local` (`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `NEXT_PUBLIC_APP_URL`)
    - `apps/worker/.env` (`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `ALLOW_LOCAL_TARGETS=true` only for local dev)

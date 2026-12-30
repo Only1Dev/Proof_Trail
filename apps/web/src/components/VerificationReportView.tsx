@@ -312,6 +312,7 @@ export function VerificationReportView({
               <thead className="bg-slate-50 uppercase text-slate-500">
                 <tr>
                   <th className="px-4 py-3">Run ID</th>
+                  <th className="px-4 py-3">Source / Commit</th>
                   <th className="px-4 py-3">Status</th>
                   <th className="px-4 py-3">Passed</th>
                   <th className="px-4 py-3">Failed</th>
@@ -323,6 +324,16 @@ export function VerificationReportView({
                 {recentVerificationRuns.map((vr) => (
                   <tr key={vr.id}>
                     <td className="px-4 py-3 font-mono">{vr.id.slice(0, 8)}</td>
+                    <td className="px-4 py-3 text-slate-600">
+                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-slate-700">
+                        {vr.triggerSource === "github_actions" ? "CI" : "Manual"}
+                      </span>
+                      {vr.gitSha && (
+                        <span className="ml-1.5 font-mono text-[11px] text-slate-700">
+                          {vr.gitSha.slice(0, 7)}
+                        </span>
+                      )}
+                    </td>
                     <td className="px-4 py-3">
                       <RunStatusBadge status={vr.status} />
                     </td>

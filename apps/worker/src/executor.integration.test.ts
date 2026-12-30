@@ -11,6 +11,7 @@ import {
 } from "@prooftrail/shared";
 import { handleDemoRequest } from "@prooftrail/demo-target";
 import { executeTestRun } from "./executor.js";
+import { scanLivePageElements } from "./scanner.js";
 
 async function startEmbeddedDemoTarget(): Promise<{
   baseUrl: string;
@@ -208,6 +209,18 @@ test("End-to-End Demo Verification: C1-C4 pass, C5 broken export fails, SSRF blo
     assert.equal(missingEl.status, "failed");
     assert.equal(missingEl.errorCategory, "element_not_found");
     assert.ok(canonicalizeSteps(scenarios[0].steps).length > 0);
+
+    // Confirm Playwright Live Page Element Scanner extracts interactive locators
+    const scanResult = await scanLivePageElements({
+      targetUrl: `${server.baseUrl}/events`,
+      securityOptions: { allowLocalTargets: true },
+    });
+    assert.ok(scanResult.elements.length > 0);
+    assert.ok(
+      scanResult.elements.some(
+        (el) => el.kind === "button" && el.label.includes("Register"),
+      ),
+    );
   } finally {
     await server.close();
   }

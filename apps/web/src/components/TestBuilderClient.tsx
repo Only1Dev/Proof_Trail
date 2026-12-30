@@ -3,10 +3,12 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { ArrowDown, ArrowUp, Plus, Save, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Plus, Radar, Save, Sparkles, Trash2 } from "lucide-react";
 import {
   ALLOWED_ROLES,
   UpsertTestCaseSchema,
+  type PageScanResult,
+  type ScannedElement,
   type TargetLocator,
   type TestStep,
 } from "@prooftrail/shared";
@@ -15,6 +17,7 @@ interface ClaimOption {
   id: string;
   code: string;
   title: string;
+  expected_behaviour?: string;
 }
 
 interface LinkedClaimSelection {
@@ -60,11 +63,13 @@ function defaultStep(action: TestStep["action"]): TestStep {
 export function TestBuilderClient({
   projectId,
   projectName,
+  applicationUrl,
   claims,
   existingTest,
 }: {
   projectId: string;
   projectName: string;
+  applicationUrl: string;
   claims: ClaimOption[];
   existingTest?: {
     id: string;
@@ -95,6 +100,129 @@ export function TestBuilderClient({
   });
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  // Live Page Element Scanner state (Zero AI)
+  const [scanPath, setScanPath] = useState("/");
+  const [scanning, setScanning] = useState(false);
+  const [scanError, setScanError] = useState<string | null>(null);
+  const [scanResult, setScanResult] = useState<PageScanResult | null>(null);
+
+  // Optional Gemini Test-Step Drafter state
+  const [selectedClaimId, setSelectedClaimId] = useState(claims[0]?.id ?? "");
+  const [customClaimTitle, setCustomClaimTitle] = useState("");
+  const [customExpected, setCustomExpected] = useState("");
+  const [draftingAi, setDraftingAi] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [aiNotice, setAiNotice] = useState<string | null>(null);
+
+  function elementToStep(el: ScannedElement): TestStep {
+    const target = el.target as TargetLocator;
+    if (el.suggestedAction === "fill") {
+      return { action: "fill", target, value: el.sampleValue ?? "test@example.com" };
+    }
+    if (el.suggestedAction === "select") {
+      return { action: "select", target, value: el.sampleValue ?? "" };
+    }
+    if (el.suggestedAction === "assertText") {
+      return { action: "assertText", target, value: el.label };
+    }
+    if (el.suggestedAction === "assertVisible") {
+      return { action: "assertVisible", target };
+    }
+    return { action: "click", target };
+  }
+
+  async function handleScanLivePage() {
+    setScanning(true);
+    setScanError(null);
+    try {
+      const startRes = await fetch(`/api/projects/${projectId}/scan`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ pathOrUrl: scanPath }),
+      });
+      const startData = await startRes.json();
+      if (!startRes.ok) {
+        setScanError(startData.error ?? "Failed starting live page scan.");
+        return;
+      }
+
+      const scanId = startData.scan.id as string;
+      const deadline = Date.now() + 25000;
+      while (Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 1200));
+        const pollRes = await fetch(`/api/projects/${projectId}/scan?scanId=${scanId}`);
+        const pollData = await pollRes.json();
+        const scan = pollData.scan;
+        if (!scan) continue;
+        if (scan.status === "completed") {
+          setScanResult(scan.result_json as PageScanResult);
+          return;
+        }
+        if (scan.status === "failed") {
+          setScanError(scan.error_message ?? "Live page scan failed.");
+          return;
+        }
+      }
+      setScanError(
+        "Scan queued — waiting for Playwright worker (ensure apps/worker is running and migration 005_page_scans.sql is applied).",
+      );
+    } catch (err) {
+      setScanError(err instanceof Error ? err.message : "Scan failed.");
+    } finally {
+      setScanning(false);
+    }
+  }
+
+  async function handleDraftWithAi() {
+    const selectedClaim = claims.find((c) => c.id === selectedClaimId);
+    const claimTitle = (selectedClaim?.title ?? customClaimTitle).trim();
+    const expectedBehaviour = (
+      selectedClaim?.expected_behaviour ??
+      customExpected ??
+      claimTitle
+    ).trim();
+
+    if (claimTitle.length < 3 || expectedBehaviour.length < 3) {
+      setAiError("Select a claim or enter a claim title & expected behaviour first.");
+      return;
+    }
+
+    setDraftingAi(true);
+    setAiError(null);
+    setAiNotice(null);
+    try {
+      const res = await fetch(`/api/projects/${projectId}/tests/draft-ai`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          claimId: selectedClaim?.id,
+          claimTitle,
+          expectedBehaviour,
+          pagePath: scanPath,
+          scannedElements: scanResult?.elements ?? [],
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setAiError(data.error ?? "AI step draft failed.");
+        return;
+      }
+      if (!name.trim()) setName(data.testName ?? "");
+      if (!description.trim()) setDescription(data.description ?? "");
+      setSteps(data.steps as TestStep[]);
+      if (selectedClaim) {
+        setLinkedMap((prev) => ({ ...prev, [selectedClaim.id]: true }));
+      }
+      setAiNotice(
+        `Drafted ${data.steps.length} validated DSL steps with ${data.model}. Review steps and values before saving.`,
+      );
+    } catch (err) {
+      setAiError(err instanceof Error ? err.message : "Network error while drafting steps.");
+    } finally {
+      setDraftingAi(false);
+    }
+  }
 
   function updateStep(index: number, next: TestStep) {
     setSteps((prev) => prev.map((item, idx) => (idx === index ? next : item)));
@@ -406,6 +534,141 @@ export function TestBuilderClient({
             })}
           </div>
         )}
+      </div>
+
+      {/* Discovery & AI Assistant */}
+      <div className="grid gap-4 lg:grid-cols-2">
+        {/* Zero-AI Live Page Element Scanner */}
+        <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
+          <div>
+            <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+              <Radar className="h-4 w-4 text-emerald-700" /> Live Page Element Scanner (Zero AI)
+            </h2>
+            <p className="text-xs text-slate-600 mt-0.5">
+              Safely inspects <code className="font-mono">{applicationUrl}</code> in Chromium to list clickable buttons, links, form labels, and headings.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <input
+              type="text"
+              value={scanPath}
+              onChange={(e) => setScanPath(e.target.value)}
+              placeholder="/ or /events"
+              className="flex-1 min-w-[160px] rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-mono"
+            />
+            <button
+              type="button"
+              disabled={scanning}
+              onClick={handleScanLivePage}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+            >
+              <Radar className="h-3.5 w-3.5" />
+              {scanning ? "Scanning..." : "Scan Live Page"}
+            </button>
+          </div>
+          {scanError && (
+            <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+              {scanError}
+            </div>
+          )}
+          {scanResult && (
+            <div className="space-y-2">
+              <div className="text-[11px] text-slate-600">
+                Found <strong>{scanResult.elements.length}</strong> interactive elements on{" "}
+                <span className="font-mono">{scanResult.finalUrl}</span>
+              </div>
+              <div className="max-h-56 overflow-y-auto divide-y divide-slate-100 rounded-lg border border-slate-200">
+                {scanResult.elements.map((el, i) => (
+                  <div
+                    key={`${el.kind}-${el.label}-${i}`}
+                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs"
+                  >
+                    <div className="min-w-0 truncate">
+                      <span className="mr-1.5 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] uppercase text-slate-700">
+                        {el.kind}
+                      </span>
+                      <span className="font-medium text-slate-900">{el.label}</span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={steps.length >= 30}
+                      onClick={() => setSteps((prev) => [...prev, elementToStep(el)])}
+                      className="shrink-0 rounded bg-slate-900 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-slate-700"
+                    >
+                      + {el.suggestedAction}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* Optional Gemini Step Drafter */}
+        <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
+          <div>
+            <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+              <Sparkles className="h-4 w-4 text-blue-600" /> Optional Gemini Step Drafter
+            </h2>
+            <p className="text-xs text-slate-600 mt-0.5">
+              Proposes Zod-validated JSON DSL steps from a Claim (+ scanned elements). You review and save; Playwright remains the sole source of truth.
+            </p>
+          </div>
+          {claims.length > 0 ? (
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-700">
+                Target Claim
+              </label>
+              <select
+                value={selectedClaimId}
+                onChange={(e) => setSelectedClaimId(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+              >
+                {claims.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.code}: {c.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : (
+            <div className="grid gap-2 sm:grid-cols-2">
+              <input
+                type="text"
+                value={customClaimTitle}
+                onChange={(e) => setCustomClaimTitle(e.target.value)}
+                placeholder="Claim title (e.g. Users can sign in)"
+                className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+              />
+              <input
+                type="text"
+                value={customExpected}
+                onChange={(e) => setCustomExpected(e.target.value)}
+                placeholder="Expected behaviour"
+                className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+              />
+            </div>
+          )}
+          <button
+            type="button"
+            disabled={draftingAi}
+            onClick={handleDraftWithAi}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            {draftingAi ? "Drafting with Gemini..." : "Draft Steps with Gemini"}
+          </button>
+          {aiError && (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+              {aiError}
+            </div>
+          )}
+          {aiNotice && (
+            <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
+              {aiNotice}
+            </div>
+          )}
+        </section>
       </div>
 
       {/* Step Builder */}

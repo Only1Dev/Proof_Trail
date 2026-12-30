@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { validateUrlSyntaxAndHost } from "@prooftrail/shared";
+import { fetchGitHubRepoSnapshot } from "./github";
 
 export interface EnqueueRunInput {
   supabase: SupabaseClient;
@@ -75,6 +76,25 @@ export async function enqueueProjectVerificationRun(
     };
   }
 
+  let pinnedGitSha = input.gitSha ?? null;
+  let pinnedGitRef = input.gitRef ?? null;
+
+  if (!pinnedGitSha) {
+    const { data: projRow } = await input.supabase
+      .from("projects")
+      .select("github_url")
+      .eq("id", input.projectId)
+      .maybeSingle();
+
+    if (projRow?.github_url) {
+      const gh = await fetchGitHubRepoSnapshot(projRow.github_url, { timeoutMs: 2500 });
+      if (gh?.headSha) {
+        pinnedGitSha = gh.headSha;
+        pinnedGitRef = pinnedGitRef ?? `refs/heads/${gh.defaultBranch}`;
+      }
+    }
+  }
+
   const { data: verRun, error: verErr } = await input.supabase
     .from("verification_runs")
     .insert({
@@ -82,8 +102,8 @@ export async function enqueueProjectVerificationRun(
       triggered_by: input.triggeredByUserId,
       status: "queued",
       trigger_source: input.triggerSource,
-      git_sha: input.gitSha ?? null,
-      git_ref: input.gitRef ?? null,
+      git_sha: pinnedGitSha,
+      git_ref: pinnedGitRef,
       target_url_override: input.targetUrlOverride ?? null,
       summary_json: { total: tests.length, passed: 0, failed: 0, inconclusive: 0 },
     })

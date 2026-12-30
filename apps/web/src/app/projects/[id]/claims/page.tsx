@@ -34,6 +34,7 @@ export default async function ClaimsPage({
     <ClaimsManagerClient
       projectId={id}
       projectName={view.project.name}
+      githubUrl={view.project.github_url}
       claims={view.payload.claims}
     />
   );

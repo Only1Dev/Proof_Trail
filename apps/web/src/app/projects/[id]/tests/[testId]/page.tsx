@@ -23,11 +23,15 @@ export default async function EditTestPage({
     await Promise.all([
       supabase
         .from("projects")
-        .select("id, name")
+        .select("id, name, application_url")
         .eq("id", id)
         .eq("owner_id", user.id)
         .maybeSingle(),
-      supabase.from("claims").select("id, code, title").eq("project_id", id).order("code"),
+      supabase
+        .from("claims")
+        .select("id, code, title, expected_behaviour")
+        .eq("project_id", id)
+        .order("code"),
       supabase
         .from("test_cases")
         .select("*")
@@ -46,6 +50,7 @@ export default async function EditTestPage({
     <TestBuilderClient
       projectId={project.id}
       projectName={project.name}
+      applicationUrl={project.application_url}
       claims={claims ?? []}
       existingTest={{
         id: testCase.id,

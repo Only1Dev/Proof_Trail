@@ -359,6 +359,9 @@ export async function buildProjectVerificationView(
       passedCount: summary.passed ?? 0,
       failedCount: summary.failed ?? 0,
       inconclusiveCount: summary.inconclusive ?? 0,
+      triggerSource: (vr.trigger_source as "manual" | "github_actions" | undefined) ?? "manual",
+      gitSha: vr.git_sha ? String(vr.git_sha) : null,
+      gitRef: vr.git_ref ? String(vr.git_ref) : null,
     };
   });
 

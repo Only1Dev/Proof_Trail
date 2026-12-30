@@ -3,17 +3,34 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { Pencil, Plus, Trash2 } from "lucide-react";
+import { FolderGit2, Pencil, Plus, Sparkles, Trash2 } from "lucide-react";
 import type { ClaimPriority, PublicClaimReportItem } from "@prooftrail/shared";
 import { ClaimStatusBadge } from "./StatusBadge";
+
+interface GitHubPreviewRepo {
+  fullName: string;
+  htmlUrl: string;
+  description: string;
+  defaultBranch: string;
+  headSha: string | null;
+}
+
+interface SuggestedClaim {
+  title: string;
+  description: string;
+  expectedBehaviour: string;
+  priority: ClaimPriority;
+}
 
 export function ClaimsManagerClient({
   projectId,
   projectName,
+  githubUrl,
   claims,
 }: {
   projectId: string;
   projectName: string;
+  githubUrl: string | null;
   claims: PublicClaimReportItem[];
 }) {
   const router = useRouter();
@@ -25,6 +42,60 @@ export function ClaimsManagerClient({
   const [priority, setPriority] = useState<ClaimPriority>("high");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [ghLoading, setGhLoading] = useState(false);
+  const [ghError, setGhError] = useState<string | null>(null);
+  const [ghRepo, setGhRepo] = useState<GitHubPreviewRepo | null>(null);
+  const [suggestedClaims, setSuggestedClaims] = useState<SuggestedClaim[]>([]);
+
+  async function handleDiscoverFromGitHub() {
+    setGhLoading(true);
+    setGhError(null);
+    try {
+      const res = await fetch(`/api/projects/${projectId}/github-preview`);
+      const data = await res.json();
+      if (!res.ok) {
+        setGhError(data.error ?? "Failed loading GitHub README preview.");
+        return;
+      }
+      setGhRepo(data.repo);
+      setSuggestedClaims(data.suggestedClaims ?? []);
+    } catch (err) {
+      setGhError(err instanceof Error ? err.message : "Network error.");
+    } finally {
+      setGhLoading(false);
+    }
+  }
+
+  async function handleQuickAddSuggestion(suggestion: SuggestedClaim, idx: number) {
+    setError(null);
+    setSaving(true);
+    const nextCode = `C${claims.length + 1}`;
+    try {
+      const res = await fetch(`/api/projects/${projectId}/claims`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          code: nextCode,
+          title: suggestion.title,
+          description: suggestion.description,
+          expectedBehaviour: suggestion.expectedBehaviour,
+          priority: suggestion.priority,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error ?? "Failed adding suggested claim.");
+        return;
+      }
+      setSuggestedClaims((prev) => prev.filter((_, i) => i !== idx));
+      setCode(`C${claims.length + 2}`);
+      router.refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Request failed.");
+    } finally {
+      setSaving(false);
+    }
+  }
 
   function startEdit(claim: PublicClaimReportItem) {
     setEditingId(claim.id);
@@ -103,6 +174,81 @@ export function ClaimsManagerClient({
           in the Test Builder.
         </p>
       </div>
+
+      {githubUrl && (
+        <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                <FolderGit2 className="h-4 w-4 text-slate-700" />
+                GitHub Repo Claim Discovery (Zero AI)
+              </h2>
+              <p className="text-xs text-slate-600 mt-0.5">
+                Reads your public repository metadata and README via GitHub&apos;s API (without executing code) to pin commits and suggest candidate claims.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleDiscoverFromGitHub}
+              disabled={ghLoading}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-50"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-blue-600" />
+              {ghLoading ? "Scanning README..." : "Discover Claims from README"}
+            </button>
+          </div>
+
+          {ghError && (
+            <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+              {ghError}
+            </div>
+          )}
+
+          {ghRepo && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-700">
+                <span className="font-semibold">{ghRepo.fullName}</span>
+                <span className="rounded bg-slate-100 px-2 py-0.5 font-mono">
+                  branch: {ghRepo.defaultBranch}
+                </span>
+                {ghRepo.headSha && (
+                  <span className="rounded bg-emerald-50 px-2 py-0.5 font-mono text-emerald-800">
+                    HEAD: {ghRepo.headSha.slice(0, 7)}
+                  </span>
+                )}
+              </div>
+
+              {suggestedClaims.length === 0 ? (
+                <p className="text-xs text-slate-500">
+                  No new feature bullet candidates found in README.md (or all suggestions already added). Add claims manually below.
+                </p>
+              ) : (
+                <div className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+                  {suggestedClaims.map((s, idx) => (
+                    <div
+                      key={`${s.title}-${idx}`}
+                      className="flex flex-wrap items-center justify-between gap-3 px-3 py-2.5 text-xs"
+                    >
+                      <div className="max-w-2xl">
+                        <div className="font-semibold text-slate-900">{s.title}</div>
+                        <div className="text-slate-600">{s.expectedBehaviour}</div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => handleQuickAddSuggestion(s, idx)}
+                        className="rounded bg-blue-600 px-2.5 py-1 font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                      >
+                        + Add Claim
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      )}
 
       <form onSubmit={handleSave} className="rounded-xl border border-slate-200 bg-white p-6">
         <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">

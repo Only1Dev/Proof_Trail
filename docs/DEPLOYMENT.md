@@ -7,6 +7,7 @@
    - `supabase/migrations/002_rls_and_storage.sql`
    - `supabase/migrations/003_worker_rpc.sql`
    - `supabase/migrations/004_ci_tokens.sql`
+   - `supabase/migrations/005_page_scans.sql`
    (Or run `supabase/COMBINED_SETUP.sql` once.)
 3. Copy from **Project Settings → API**:
    - `Project URL` (`NEXT_PUBLIC_SUPABASE_URL` / `SUPABASE_URL`)
@@ -25,6 +26,8 @@
    - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
    - `SUPABASE_SERVICE_ROLE_KEY`
    - `NEXT_PUBLIC_APP_URL` = your deployed Vercel URL
+   - *(Optional)* `GEMINI_API_KEY` — enables **Optional Gemini Step Drafter** in the Visual Test Builder (`gemini-helium`)
+   - *(Optional)* `GITHUB_TOKEN` — increases GitHub API rate limits for README claim discovery & commit SHA pinning
 3. Deploy and add the deployed URL to Supabase **Authentication → URL Configuration → Site URL**.
 
 ## 4. Playwright Worker (`apps/worker` → Railway / Docker Host)
