@@ -343,6 +343,175 @@ function buildFallbackTestForClaim(claim: ClaimRow, scan: PageScanResult | null)
   };
 }
 
+interface DiscoveredFeature {
+  title: string;
+  description: string;
+  expectedBehaviour: string;
+  priority: "high" | "medium" | "low";
+  steps: TestStep[];
+}
+
+const SKIP_ROUTE_RE = /^\/(terms|privacy|legal|cookies|policy|sitemap|robots|favicon)/i;
+
+function isInternalAppPath(href: string, baseUrl: string): string | null {
+  const trimmed = href.trim();
+  if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("mailto:") || trimmed.startsWith("tel:") || trimmed.startsWith("javascript:")) {
+    return null;
+  }
+  try {
+    const base = new URL(baseUrl);
+    const resolved = new URL(trimmed, base);
+    if (resolved.origin !== base.origin) return null;
+    const p = resolved.pathname;
+    if (!p || p === "/" || p.includes("#") || SKIP_ROUTE_RE.test(p)) return null;
+    return `${p}${resolved.search}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Deterministically discovers up to 5 real, testable functional features directly
+ * from a live Playwright page scan — no AI key required and zero hallucinated text.
+ */
+function discoverFeaturesFromScan(scan: PageScanResult | null, appUrl: string): DiscoveredFeature[] {
+  const features: DiscoveredFeature[] = [];
+  const heading = scan?.elements?.find((el) => el.kind === "heading")?.label?.trim();
+  const titleText = scan?.title?.trim();
+
+  // 1. Primary landing UI & content
+  const homeSteps: TestStep[] = [{ action: "navigate", url: "/" }];
+  if (heading && heading.length >= 3) {
+    homeSteps.push({ action: "assertText", value: heading.slice(0, 60) });
+  } else if (titleText && titleText.length >= 2) {
+    homeSteps.push({ action: "assertText", value: titleText.slice(0, 60) });
+  } else {
+    homeSteps.push({ action: "assertUrl", value: "/" });
+  }
+  homeSteps.push({ action: "screenshot", label: "c1-home" });
+  features.push({
+    title: "Application loads and renders primary UI",
+    description: "Auto-discovered landing page availability check.",
+    expectedBehaviour: heading
+      ? `Landing page loads (HTTP < 400) and displays "${heading.slice(0, 80)}".`
+      : "Deployed URL loads cleanly and renders visible UI content.",
+    priority: "high",
+    steps: homeSteps,
+  });
+
+  if (!scan) return features;
+
+  // 2. Interactive form / search input (if present)
+  const inputs = (scan.elements ?? []).filter((el) => el.kind === "input");
+  const primaryInput = inputs[0];
+  if (primaryInput) {
+    const fillStep = {
+      action: "fill" as const,
+      target: primaryInput.target as TargetLocator,
+      value: primaryInput.sampleValue && primaryInput.sampleValue !== "Sample test input"
+        ? primaryInput.sampleValue
+        : "CS",
+    };
+    if (TestStepSchema.safeParse(fillStep).success) {
+      const steps: TestStep[] = [
+        { action: "navigate", url: "/" },
+        fillStep,
+      ];
+      const primaryButton = (scan.elements ?? []).find(
+        (el) => el.kind === "button" && el.target.role === "button",
+      );
+      if (primaryButton) {
+        steps.push({
+          action: "assertVisible",
+          target: { role: "button", name: primaryButton.label },
+        });
+      } else {
+        steps.push({ action: "assertUrl", value: "/" });
+      }
+      steps.push({ action: "screenshot", label: "c2-input" });
+      features.push({
+        title: `Interactive input "${primaryInput.label.slice(0, 50)}" works`,
+        description: "Auto-discovered form/search input interaction test.",
+        expectedBehaviour: `User can type into "${primaryInput.label}" without UI errors or crashes.`,
+        priority: "high",
+        steps,
+      });
+    }
+  }
+
+  // 3. Discovered modal / in-page interactive flows from Playwright click exploration
+  for (const ep of (scan.exploredPaths ?? []).slice(0, 1)) {
+    const appeared = (ep.appearedTextSnippets ?? []).find((t) => t.trim().length >= 3);
+    if (ep.viaClickText && appeared) {
+      features.push({
+        title: `"${ep.viaClickText.slice(0, 45)}" interactive flow responds`,
+        description: "Auto-discovered interactive button/modal workflow.",
+        expectedBehaviour: `Clicking "${ep.viaClickText}" reveals "${appeared.slice(0, 60)}".`,
+        priority: "medium",
+        steps: [
+          { action: "navigate", url: "/" },
+          { action: "click", target: { role: "button", name: ep.viaClickText } },
+          { action: "assertText", value: appeared.slice(0, 60) },
+          { action: "screenshot", label: "flow-evidence" },
+        ],
+      });
+    }
+  }
+
+  // 4. Same-origin internal routes discovered on the page (up to 3 unique pages)
+  const seenPaths = new Set<string>();
+  const internalRoutes: Array<{ path: string; text: string }> = [];
+  for (const link of scan.links ?? []) {
+    const path = isInternalAppPath(link.href, appUrl);
+    if (!path || seenPaths.has(path)) continue;
+    seenPaths.add(path);
+    internalRoutes.push({ path, text: link.text.trim() || path });
+    if (internalRoutes.length >= 3) break;
+  }
+
+  for (const route of internalRoutes) {
+    if (features.length >= 5) break;
+    const label = route.text.slice(0, 50);
+    features.push({
+      title: `${label} route (${route.path}) loads cleanly`,
+      description: `Auto-discovered internal page route ${route.path}.`,
+      expectedBehaviour: `Navigating to ${route.path} returns HTTP < 400 and renders without runtime errors.`,
+      priority: "medium",
+      steps: [
+        { action: "navigate", url: route.path },
+        { action: "assertUrl", value: route.path.split("?")[0] },
+        { action: "screenshot", label: `route-${route.path.replace(/[^a-z0-9]/gi, "").slice(0, 18) || "page"}` },
+      ],
+    });
+  }
+
+  // 5. Fallback primary interactive controls check if fewer than 2 features discovered
+  if (features.length < 2) {
+    const buttons = (scan.elements ?? [])
+      .filter((el) => el.kind === "button" && el.target.role === "button")
+      .slice(0, 3);
+    if (buttons.length > 0) {
+      const steps: TestStep[] = [
+        { action: "navigate", url: "/" },
+        ...buttons.map((b) => ({
+          action: "assertVisible" as const,
+          target: { role: "button" as const, name: b.label },
+        })),
+        { action: "screenshot", label: "controls-evidence" },
+      ];
+      features.push({
+        title: "Primary interactive controls are visible",
+        description: "Auto-discovered key action buttons on the page.",
+        expectedBehaviour: `Key controls (${buttons.map((b) => b.label).join(", ")}) render visibly on load.`,
+        priority: "medium",
+        steps,
+      });
+    }
+  }
+
+  return features.slice(0, 5);
+}
+
 export async function POST(
   req: Request,
   context: { params: Promise<{ id: string }> },
@@ -387,55 +556,13 @@ export async function POST(
         .maybeSingle(),
     ]);
 
-  let claims = (existingClaims ?? []) as ClaimRow[];
-  if (claims.length === 0) {
-    const { data: createdClaim } = await auth.supabase
-      .from("claims")
-      .insert({
-        project_id: projectId,
-        code: "C1",
-        title: "Application loads and renders primary UI",
-        description: "Auto-created baseline availability claim",
-        expected_behaviour: "Deployed URL loads cleanly and renders visible UI content.",
-        priority: "high",
-      })
-      .select("id, code, title, expected_behaviour")
-      .single();
-    if (createdClaim) claims = [createdClaim as ClaimRow];
-  }
+  const supabase = auth.supabase;
+  const userId = auth.user.id;
 
-  if (regenerate) {
-    await auth.supabase.from("test_cases").delete().eq("project_id", projectId);
-  }
-
-  // Find which claims currently have ZERO enabled linked tests
-  const claimIds = claims.map((c) => c.id);
-  const { data: existingLinks } =
-    !regenerate && claimIds.length > 0
-      ? await auth.supabase
-          .from("claim_test_links")
-          .select("claim_id, test_case_id")
-          .in("claim_id", claimIds)
-      : { data: [] };
-
-  const enabledTestSet = regenerate
-    ? new Set<string>()
-    : new Set((existingTests ?? []).map((t) => t.id));
-  const coveredClaimIds = new Set(
-    (existingLinks ?? [])
-      .filter((l) => enabledTestSet.has(l.test_case_id))
-      .map((l) => l.claim_id),
-  );
-  const uncoveredClaims = claims.filter((c) => !coveredClaimIds.has(c.id));
-
-  let createdTestsCount = 0;
-
-  if (uncoveredClaims.length > 0) {
-    let scanResult = regenerate ? null : ((latestScan?.result_json as PageScanResult | null) ?? null);
-
-    // Wait briefly (up to 12s) for the worker's Chromium scan if one isn't completed yet
-    if (!scanResult) {
-      const { data: activeScan } = await auth.supabase
+  async function obtainScanResult(forceFresh: boolean): Promise<PageScanResult | null> {
+    let result = forceFresh ? null : ((latestScan?.result_json as PageScanResult | null) ?? null);
+    if (!result) {
+      const { data: activeScan } = await supabase
         .from("page_scans")
         .select("id, status")
         .eq("project_id", projectId)
@@ -446,11 +573,11 @@ export async function POST(
 
       let scanIdToWait = activeScan?.id ?? null;
       if (!scanIdToWait) {
-        const { data: queued } = await auth.supabase
+        const { data: queued } = await supabase
           .from("page_scans")
           .insert({
             project_id: projectId,
-            requested_by: auth.user.id,
+            requested_by: userId,
             target_url: appUrl,
             status: "queued",
           })
@@ -463,23 +590,115 @@ export async function POST(
         const deadline = Date.now() + 18000;
         while (Date.now() < deadline) {
           await new Promise((r) => setTimeout(r, 1200));
-          const { data: polled } = await auth.supabase
+          const { data: polled } = await supabase
             .from("page_scans")
             .select("status, result_json")
             .eq("id", scanIdToWait)
             .maybeSingle();
           if (polled?.status === "completed" && polled.result_json) {
-            scanResult = polled.result_json as PageScanResult;
+            result = polled.result_json as PageScanResult;
             break;
           }
           if (polled?.status === "failed") break;
         }
       }
     }
-
-    if (!scanResult) {
-      scanResult = await fetchQuickPageContext(appUrl);
+    if (!result) {
+      result = await fetchQuickPageContext(appUrl);
     }
+    return result;
+  }
+
+  let claims = (existingClaims ?? []) as ClaimRow[];
+  let cachedScan: PageScanResult | null | undefined;
+  let createdTestsCount = 0;
+
+  const onlyStubClaim =
+    claims.length === 1 &&
+    claims[0].code === "C1" &&
+    claims[0].title === "Application loads and renders primary UI";
+
+  if (regenerate) {
+    await auth.supabase.from("test_cases").delete().eq("project_id", projectId);
+    if (onlyStubClaim) {
+      await auth.supabase.from("claims").delete().eq("project_id", projectId);
+      claims = [];
+    }
+  }
+
+  // URL-only project with no claims yet: auto-discover real functional claims & tests
+  // directly from the live Playwright scan (landing UI, inputs, modal flows, internal routes)
+  if (claims.length === 0) {
+    cachedScan = await obtainScanResult(regenerate);
+    const discovered = discoverFeaturesFromScan(cachedScan, appUrl);
+
+    for (let i = 0; i < discovered.length; i++) {
+      const feat = discovered[i];
+      const code = `C${i + 1}`;
+      const { data: createdClaim } = await auth.supabase
+        .from("claims")
+        .insert({
+          project_id: projectId,
+          code,
+          title: feat.title,
+          description: feat.description,
+          expected_behaviour: feat.expectedBehaviour,
+          priority: feat.priority,
+        })
+        .select("id, code, title, expected_behaviour")
+        .single();
+
+      if (!createdClaim) continue;
+      claims.push(createdClaim as ClaimRow);
+
+      const sha = hashStepsCanonical(feat.steps);
+      const { data: tc } = await auth.supabase
+        .from("test_cases")
+        .insert({
+          project_id: projectId,
+          name: `${code}: ${feat.title.slice(0, 90)}`,
+          description: feat.expectedBehaviour.slice(0, 350),
+          enabled: true,
+          steps_json: feat.steps,
+          definition_version: 1,
+          definition_sha256: sha,
+        })
+        .select("id")
+        .single();
+
+      if (tc) {
+        createdTestsCount += 1;
+        await auth.supabase.from("claim_test_links").insert({
+          claim_id: createdClaim.id,
+          test_case_id: tc.id,
+          required_for_verification: true,
+        });
+      }
+    }
+  }
+
+  // Find which claims currently have ZERO enabled linked tests
+  const claimIds = claims.map((c) => c.id);
+  const { data: existingLinks } =
+    claimIds.length > 0
+      ? await auth.supabase
+          .from("claim_test_links")
+          .select("claim_id, test_case_id")
+          .in("claim_id", claimIds)
+      : { data: [] };
+
+  const enabledTestIds = new Set(
+    regenerate ? [] : (existingTests ?? []).map((t) => t.id),
+  );
+  const coveredClaimIds = new Set(
+    (existingLinks ?? [])
+      .filter((l) => (createdTestsCount > 0 ? true : enabledTestIds.has(l.test_case_id)))
+      .map((l) => l.claim_id),
+  );
+  const uncoveredClaims = claims.filter((c) => !coveredClaimIds.has(c.id));
+
+  if (uncoveredClaims.length > 0) {
+    const scanResult = cachedScan !== undefined ? cachedScan : await obtainScanResult(regenerate);
 
     const aiDrafts = await draftTestsWithGemini({
       applicationUrl: appUrl,
