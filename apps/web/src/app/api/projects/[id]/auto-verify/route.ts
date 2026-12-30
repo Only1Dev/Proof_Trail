@@ -815,13 +815,44 @@ export async function POST(
     for (let i = 0; i < discovered.length; i++) {
       const feat = discovered[i];
       const code = `C${i + 1}`;
+      let description = feat.description;
+
+      // Probe direct server HTTP status for internal routes (e.g. /stats, /contribute)
+      // so SPA deep-link/refresh 404 bugs are surfaced even when in-app link clicks pass.
+      const urlStep = feat.steps.find((s) => s.action === "assertUrl");
+      const probePath =
+        urlStep && urlStep.action === "assertUrl" && urlStep.value.startsWith("/") && urlStep.value !== "/"
+          ? urlStep.value
+          : null;
+      if (probePath) {
+        try {
+          const probeUrl = new URL(probePath, appUrl).toString();
+          const check = validateUrlSyntaxAndHost(probeUrl, {
+            allowLocalTargets: process.env.ALLOW_LOCAL_TARGETS === "true",
+          });
+          if (check.allowed) {
+            const probeRes = await fetch(probeUrl, {
+              method: "GET",
+              redirect: "manual",
+              signal: AbortSignal.timeout(2500),
+              headers: { "User-Agent": "ProofTrail-Verifier/1.0" },
+            });
+            if (probeRes.status === 404) {
+              description = `${description} Direct load / page refresh on ${probePath} returned HTTP 404 (missing SPA rewrite rule in vercel.json).`.trim();
+            }
+          }
+        } catch {
+          // Ignore transient probe errors
+        }
+      }
+
       const { data: createdClaim } = await auth.supabase
         .from("claims")
         .insert({
           project_id: projectId,
           code,
           title: feat.title,
-          description: feat.description,
+          description,
           expected_behaviour: feat.expectedBehaviour,
           priority: feat.priority,
         })

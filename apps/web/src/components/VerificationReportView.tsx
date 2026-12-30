@@ -150,6 +150,24 @@ export function VerificationReportView({
   const globalFindingsMap = new Map<string, DiagnosticFinding>();
 
   for (const claim of claims) {
+    // Surface direct-route HTTP 404 (SPA deep-link/refresh bug) detected during discovery
+    // even when in-app link-click navigation passed.
+    if (claim.description && /returned http 404/i.test(claim.description)) {
+      const existing404 = globalFindingsMap.get(
+        "Direct Route Returned HTTP 404 (SPA Deep-Link / Refresh Bug)",
+      );
+      if (!existing404) {
+        globalFindingsMap.set(
+          "Direct Route Returned HTTP 404 (SPA Deep-Link / Refresh Bug)",
+          {
+            severity: "warning",
+            title: "Direct Route Returned HTTP 404 (SPA Deep-Link / Refresh Bug)",
+            detail: `${claim.code}: ${claim.description}`,
+            fix: 'For React/Vite SPAs on Vercel, add vercel.json at your repo root with: { "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }] }',
+          },
+        );
+      }
+    }
     for (const lt of claim.linkedTests) {
       const lr = lt.latestRun;
       if (!lr || seenRunIds.has(lr.runId)) continue;
