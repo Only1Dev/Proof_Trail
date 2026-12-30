@@ -35,3 +35,18 @@ test("extractSuggestedClaimsFromReadme parses feature bullets deterministically"
   assert.equal(claims[1].title, "Event Creation");
   assert.equal(claims[2].title, "Participant CSV Export");
 });
+
+test("extractSuggestedClaimsFromReadme preserves hyphenated words and skips intro bullets", () => {
+  const md = `
+## Key Features
+- **Triple-Panel Hackathon Simulator:** Live requester, worker, and dispatch views.
+- **Zero-Install Web Portal:** Opens directly in any modern browser.
+- **Simulates UPI QR Codes and 1-tap pre-auth:** Holds escrow funds until approved.
+- Works 100% Free Out of the Box:
+`;
+  const claims = extractSuggestedClaimsFromReadme(md);
+  assert.equal(claims.length, 3);
+  assert.equal(claims[0].title, "Triple-Panel Hackathon Simulator");
+  assert.equal(claims[1].title, "Zero-Install Web Portal");
+  assert.equal(claims[2].title, "Simulates UPI QR Codes and 1-tap pre-auth");
+});

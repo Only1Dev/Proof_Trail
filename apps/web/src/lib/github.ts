@@ -72,12 +72,35 @@ const NOISE_HEADINGS = new Set([
   "tech stack",
   "environment variables",
   "getting started",
+  "deployment",
+  "deploy",
+  "architecture",
+  "folder structure",
+  "project structure",
+  "roadmap",
+  "future work",
+  "built with",
+  "authors",
+  "contact",
+  "faq",
+  "screenshots",
+  "how to run",
+  "running locally",
+  "local setup",
 ]);
 
 function stripMarkdownFormatting(text: string): string {
   return text
     .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
     .replace(/[`*_~]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function cleanTitle(raw: string): string {
+  return raw
+    .replace(/^[\p{Extended_Pictographic}\uFE0F\u200D\s]+/gu, "")
+    .replace(/[:;.,—–-]+$/g, "")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -122,12 +145,19 @@ export function extractSuggestedClaimsFromReadme(
     }
 
     const clean = stripMarkdownFormatting(bulletMatch[1]);
-    if (clean.length < 12 || clean.length > 180) continue;
+    if (clean.length < 14 || clean.length > 220) continue;
 
-    // Split "Feature Name: description" or "Feature Name - description"
-    const splitMatch = clean.match(/^([^:—-]{4,60})\s*[:—-]\s*(.{8,})$/);
-    const title = (splitMatch ? splitMatch[1] : clean.slice(0, 72)).trim();
+    // Skip intro bullets that end with a colon and have no actual description
+    if (clean.endsWith(":")) continue;
+
+    // Split ONLY on colon or whitespace-surrounded dash/em-dash so hyphenated words
+    // like "Triple-Panel", "Zero-Install", or "1-tap" are never sliced in half.
+    const splitMatch = clean.match(/^(.{4,72}?)(?::\s+|\s+[—–-]\s+)(.{8,})$/);
+    const rawTitle = splitMatch ? splitMatch[1] : clean.slice(0, 72);
+    const title = cleanTitle(rawTitle);
     const detail = (splitMatch ? splitMatch[2] : clean).trim();
+
+    if (title.length < 4 || detail.length < 8) continue;
 
     const dedupeKey = title.toLowerCase();
     if (seen.has(dedupeKey)) continue;
@@ -137,7 +167,7 @@ export function extractSuggestedClaimsFromReadme(
       suggestions.push({
         title: title.slice(0, 150),
         description: currentSection ? `From README (${currentSection})` : "Extracted from README",
-        expectedBehaviour: `${detail.slice(0, 220)}`,
+        expectedBehaviour: detail.slice(0, 220),
         priority: suggestions.length < 2 ? "high" : "medium",
       });
     }
