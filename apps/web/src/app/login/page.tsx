@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { GoogleSignInButton } from "@/components/GoogleSignInButton";
 import { createBrowserSupabase } from "@/lib/supabase/client";
 
 export default function LoginPage() {
@@ -83,7 +84,11 @@ export default function LoginPage() {
         Access your projects, feature claims, and verification runs.
       </p>
 
-      <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+      <div className="mt-6">
+        <GoogleSignInButton nextPath={getSafeNextPath()} onError={setError} />
+      </div>
+
+      <form onSubmit={handleSubmit} className="mt-4 space-y-4">
         <div>
           <label htmlFor="email" className="block text-sm font-medium text-stone-700">
             Email
