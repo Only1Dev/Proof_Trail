@@ -15,12 +15,25 @@ export async function GET() {
     .from("projects")
     .select("*")
     .eq("owner_id", auth.user.id)
+    .is("deleted_at", null)
     .order("created_at", { ascending: false });
 
-  if (error) return jsonError(error.message, 500);
+  // Graceful fallback if 006_soft_delete.sql has not been applied yet
+  const activeProjects =
+    error?.code === "42703"
+      ? (
+          await auth.supabase
+            .from("projects")
+            .select("*")
+            .eq("owner_id", auth.user.id)
+            .order("created_at", { ascending: false })
+        ).data ?? []
+      : projects ?? [];
 
-  const summary = await buildDashboardProjectsSummary(auth.supabase, projects ?? []);
-  const enriched = (projects ?? []).map((p) => ({
+  if (error && error.code !== "42703") return jsonError(error.message, 500);
+
+  const summary = await buildDashboardProjectsSummary(auth.supabase, activeProjects);
+  const enriched = activeProjects.map((p) => ({
     ...p,
     coverage: summary.coverageByProject.get(p.id) ?? null,
   }));
@@ -78,6 +91,27 @@ export async function POST(req: Request) {
 
   const resolvedDescription =
     parsed.data.description.trim() || ghSnapshot?.description || "";
+
+  // Idempotency guard: prevent accidental double-click/Enter from creating duplicate projects within 15s
+  const fifteenSecAgo = new Date(Date.now() - 15_000).toISOString();
+  const { data: recentDuplicate } = await auth.supabase
+    .from("projects")
+    .select("*")
+    .eq("owner_id", auth.user.id)
+    .eq("name", parsed.data.name)
+    .eq("application_url", effectiveAppUrl)
+    .is("deleted_at", null)
+    .gte("created_at", fifteenSecAgo)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (recentDuplicate) {
+    return NextResponse.json(
+      { project: recentDuplicate, deduplicated: true },
+      { status: 200 },
+    );
+  }
 
   const { data: project, error } = await auth.supabase
     .from("projects")

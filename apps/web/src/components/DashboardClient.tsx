@@ -2,8 +2,15 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
-import { ExternalLink, FolderGit2, Plus, ShieldCheck } from "lucide-react";
+import { useRef, useState } from "react";
+import {
+  ExternalLink,
+  FolderGit2,
+  Plus,
+  RotateCcw,
+  ShieldCheck,
+  Trash2,
+} from "lucide-react";
 import type { CoverageSummary, RunStatus } from "@prooftrail/shared";
 import { RunStatusBadge } from "./StatusBadge";
 
@@ -27,12 +34,22 @@ export interface DashboardRecentRun {
   created_at: string;
 }
 
+export interface DashboardDeletedProjectItem {
+  id: string;
+  name: string;
+  application_url: string;
+  deleted_at: string;
+  daysRemaining: number;
+}
+
 export function DashboardClient({
   projects,
+  deletedProjects,
   recentRuns,
   totals,
 }: {
   projects: DashboardProjectItem[];
+  deletedProjects: DashboardDeletedProjectItem[];
   recentRuns: DashboardRecentRun[];
   totals: CoverageSummary;
 }) {
@@ -43,15 +60,21 @@ export function DashboardClient({
   const [applicationUrl, setApplicationUrl] = useState("");
   const [githubUrl, setGithubUrl] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [busyProjectId, setBusyProjectId] = useState<string | null>(null);
+  const submittingRef = useRef(false);
 
   async function handleCreateProject(e: React.FormEvent) {
     e.preventDefault();
+    if (submittingRef.current) return;
     setError(null);
+    setNotice(null);
     if (!applicationUrl.trim() && !githubUrl.trim()) {
       setError("Provide at least a Deployed Application URL or a GitHub Repository URL (or both).");
       return;
     }
+    submittingRef.current = true;
     setSubmitting(true);
     try {
       const res = await fetch("/api/projects", {
@@ -70,7 +93,70 @@ export function DashboardClient({
     } catch (err) {
       setError(err instanceof Error ? err.message : "Request failed.");
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
+    }
+  }
+
+  async function handleMoveToTrash(projectId: string, projectName: string) {
+    setError(null);
+    setNotice(null);
+    setBusyProjectId(projectId);
+    try {
+      const res = await fetch(`/api/projects/${projectId}`, { method: "DELETE" });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error ?? "Could not delete project.");
+        return;
+      }
+      setNotice(`Moved "${projectName}" to Recently Deleted (kept for 30 days).`);
+      router.refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Delete failed.");
+    } finally {
+      setBusyProjectId(null);
+    }
+  }
+
+  async function handleRestoreProject(projectId: string, projectName: string) {
+    setError(null);
+    setNotice(null);
+    setBusyProjectId(projectId);
+    try {
+      const res = await fetch(`/api/projects/${projectId}/restore`, { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error ?? "Could not restore project.");
+        return;
+      }
+      setNotice(`Restored "${projectName}" to Your Projects.`);
+      router.refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Restore failed.");
+    } finally {
+      setBusyProjectId(null);
+    }
+  }
+
+  async function handlePermanentDelete(projectId: string, projectName: string) {
+    setError(null);
+    setNotice(null);
+    setBusyProjectId(projectId);
+    try {
+      const res = await fetch(`/api/projects/${projectId}?permanent=true`, {
+        method: "DELETE",
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error ?? "Could not permanently delete project.");
+        return;
+      }
+      setNotice(`Permanently deleted "${projectName}".`);
+      router.refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Permanent delete failed.");
+    } finally {
+      setBusyProjectId(null);
     }
   }
 
@@ -208,6 +294,16 @@ export function DashboardClient({
       {/* Projects Grid */}
       <section className="space-y-3">
         <h2 className="text-lg font-semibold text-stone-900">Your Projects</h2>
+        {notice && (
+          <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-900">
+            {notice}
+          </div>
+        )}
+        {error && !showForm && (
+          <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-medium text-rose-800">
+            {error}
+          </div>
+        )}
         {projects.length === 0 ? (
           <div className="ivory-card border-dashed p-8 text-center text-sm text-stone-600">
             No projects yet. Create one above to start mapping feature claims to Playwright evidence.
@@ -272,19 +368,31 @@ export function DashboardClient({
                         style={{ width: `${proj.coverage.verifiedPercentage}%` }}
                       />
                     </div>
-                    <div className="mt-3 flex flex-wrap gap-2 text-xs">
-                      <Link
-                        href={`/projects/${proj.id}`}
-                        className="rounded-md bg-slate-900 px-3 py-1.5 font-semibold text-white hover:bg-slate-800"
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="flex flex-wrap gap-2">
+                        <Link
+                          href={`/projects/${proj.id}`}
+                          className="rounded-lg bg-stone-900 px-3 py-1.5 font-semibold text-amber-50 hover:bg-stone-800"
+                        >
+                          Open Project
+                        </Link>
+                        <Link
+                          href={`/projects/${proj.id}/report`}
+                          className="rounded-lg border border-[#dfd5c5] px-3 py-1.5 font-medium text-stone-700 hover:bg-amber-50"
+                        >
+                          Preview Report
+                        </Link>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busyProjectId === proj.id}
+                        onClick={() => handleMoveToTrash(proj.id, proj.name)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50/70 px-2.5 py-1.5 font-medium text-rose-700 transition-colors hover:bg-rose-100 disabled:opacity-50"
+                        title="Move to Recently Deleted (kept for 30 days)"
                       >
-                        Open Project
-                      </Link>
-                      <Link
-                        href={`/projects/${proj.id}/report`}
-                        className="rounded-md border border-slate-300 px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50"
-                      >
-                        Preview Report
-                      </Link>
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Delete
+                      </button>
                     </div>
                   </div>
                 )}
@@ -293,6 +401,58 @@ export function DashboardClient({
           </div>
         )}
       </section>
+
+      {/* Recently Deleted (30-Day Retention) */}
+      {deletedProjects.length > 0 && (
+        <section className="ivory-card p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="flex items-center gap-2 text-sm font-bold text-stone-900">
+              <Trash2 className="h-4 w-4 text-stone-500" />
+              Recently Deleted ({deletedProjects.length})
+            </h2>
+            <span className="text-xs text-stone-500">
+              Kept for 30 days before automatic permanent removal
+            </span>
+          </div>
+          <div className="divide-y divide-[#ece4d7] rounded-xl border border-[#e7dfd1] bg-[#faf7f2]/70">
+            {deletedProjects.map((dp) => (
+              <div
+                key={dp.id}
+                className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs"
+              >
+                <div>
+                  <span className="font-semibold text-stone-900">{dp.name}</span>
+                  {dp.application_url && (
+                    <span className="ml-2 font-mono text-stone-500">{dp.application_url}</span>
+                  )}
+                  <span className="ml-2 rounded-full bg-amber-100/80 px-2 py-0.5 text-[11px] font-medium text-amber-900">
+                    {dp.daysRemaining} day{dp.daysRemaining === 1 ? "" : "s"} left
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={busyProjectId === dp.id}
+                    onClick={() => handleRestoreProject(dp.id, dp.name)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    Restore
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyProjectId === dp.id}
+                    onClick={() => handlePermanentDelete(dp.id, dp.name)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2.5 py-1 font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                  >
+                    Delete Forever
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Recent Executions */}
       <section className="space-y-3">
