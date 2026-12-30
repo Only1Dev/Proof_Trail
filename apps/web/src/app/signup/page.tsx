@@ -46,15 +46,15 @@ export default function SignupPage() {
   }
 
   return (
-    <div className="mx-auto max-w-md rounded-xl border border-slate-200 bg-white p-8 shadow-sm">
-      <h1 className="text-xl font-bold text-slate-900">Create PROOFTRAIL account</h1>
-      <p className="mt-1 text-sm text-slate-600">
+    <div className="ivory-card mx-auto max-w-md p-8">
+      <h1 className="text-xl font-bold text-stone-900">Create PROOFTRAIL account</h1>
+      <p className="mt-1 text-sm text-stone-600">
         Start mapping product feature claims to real Playwright evidence.
       </p>
 
       <form onSubmit={handleSubmit} className="mt-6 space-y-4">
         <div>
-          <label htmlFor="displayName" className="block text-sm font-medium text-slate-700">
+          <label htmlFor="displayName" className="block text-sm font-medium text-stone-700">
             Display Name
           </label>
           <input
@@ -63,12 +63,12 @@ export default function SignupPage() {
             required
             value={displayName}
             onChange={(e) => setDisplayName(e.target.value)}
-            className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+            className="mt-1 w-full rounded-lg border border-[#dfd5c5] bg-[#faf7f2] px-3 py-2 text-sm text-stone-900 focus:border-amber-700 focus:outline-none"
             placeholder="Alex (JIIT)"
           />
         </div>
         <div>
-          <label htmlFor="email" className="block text-sm font-medium text-slate-700">
+          <label htmlFor="email" className="block text-sm font-medium text-stone-700">
             Email
           </label>
           <input
@@ -77,12 +77,12 @@ export default function SignupPage() {
             required
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+            className="mt-1 w-full rounded-lg border border-[#dfd5c5] bg-[#faf7f2] px-3 py-2 text-sm text-stone-900 focus:border-amber-700 focus:outline-none"
             placeholder="dev@example.com"
           />
         </div>
         <div>
-          <label htmlFor="password" className="block text-sm font-medium text-slate-700">
+          <label htmlFor="password" className="block text-sm font-medium text-stone-700">
             Password
           </label>
           <input
@@ -92,7 +92,7 @@ export default function SignupPage() {
             minLength={6}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+            className="mt-1 w-full rounded-lg border border-[#dfd5c5] bg-[#faf7f2] px-3 py-2 text-sm text-stone-900 focus:border-amber-700 focus:outline-none"
           />
         </div>
 
@@ -110,15 +110,15 @@ export default function SignupPage() {
         <button
           type="submit"
           disabled={loading}
-          className="w-full rounded-lg bg-blue-600 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
+          className="w-full rounded-xl bg-stone-900 py-2.5 text-sm font-semibold text-amber-50 shadow-sm transition-all hover:bg-stone-800 disabled:opacity-60"
         >
           {loading ? "Creating account..." : "Create Account"}
         </button>
       </form>
 
-      <p className="mt-5 text-center text-sm text-slate-600">
+      <p className="mt-5 text-center text-sm text-stone-600">
         Already registered?{" "}
-        <Link href="/login" className="font-semibold text-blue-600 hover:underline">
+        <Link href="/login" className="font-semibold text-amber-900 underline-offset-2 hover:underline">
           Sign in
         </Link>
       </p>
