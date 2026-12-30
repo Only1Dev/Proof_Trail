@@ -417,8 +417,10 @@ export async function executeTestRun(params: ExecuteRunParams): Promise<Executio
               waitUntil: "domcontentloaded",
               timeout: stepTimeoutMs,
             });
-            for (let retry = 0; retry < 2 && response?.status() === 429; retry++) {
-              const retryAfterSec = Number(response.headers()["retry-after"] ?? "3");
+            const isTransientStatus = (status: number | undefined) =>
+              status === 429 || status === 502 || status === 503 || status === 504;
+            for (let retry = 0; retry < 2 && isTransientStatus(response?.status()); retry++) {
+              const retryAfterSec = Number(response?.headers()["retry-after"] ?? "3");
               const delayMs = Math.min(6000, Math.max(2000, (Number.isFinite(retryAfterSec) ? retryAfterSec : 3) * 1000));
               await page.waitForTimeout(delayMs);
               response = await page.goto(targetUrl, {
@@ -432,6 +434,11 @@ export async function executeTestRun(params: ExecuteRunParams): Promise<Executio
             if (response?.status() === 429) {
               throw new RateLimitError(
                 "Target server rate-limited requests (HTTP 429 Too Many Requests). Try waiting a few seconds before re-running.",
+              );
+            }
+            if (response?.status() === 502 || response?.status() === 503 || response?.status() === 504) {
+              throw new RateLimitError(
+                `Target server was temporarily unavailable (HTTP ${response.status()}). Free-tier hosts like Render may be cold-starting or throttling — wait a few seconds and re-run.`,
               );
             }
             if (!response || response.status() >= 400) {
