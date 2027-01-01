@@ -1,13 +1,23 @@
 node_modules/
 .next/
+.vercel/
 dist/
 out/
 output/
+coverage/
 test-results/
 playwright-report/
+
+# Environment & Secrets (NEVER commit real keys)
 .env
-.env.local
-.env*.local
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Logs & OS noise
+npm-debug.log*
+yarn-error.log*
 *.tsbuildinfo
 .DS_Store
 Thumbs.db
