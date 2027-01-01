@@ -410,7 +410,12 @@ export async function executeTestRun(params: ExecuteRunParams): Promise<Executio
       try {
         switch (step.action) {
           case "navigate": {
-            const targetUrl = new URL(step.url, baseParsed).toString();
+            // Preserve the configured base URL path when a test uses "/" on a subpath app
+            // (e.g. https://webportal.jiit.ac.in/jiitwebkiosk/ instead of stripping to root origin).
+            const targetUrl =
+              step.url === "/" && baseParsed.pathname && baseParsed.pathname !== "/"
+                ? baseParsed.toString()
+                : new URL(step.url, baseParsed).toString();
             await assertSafeTargetUrl(targetUrl, securityOptions);
             expectedResult = `Navigate to ${sanitizeUrlForLog(targetUrl)} (HTTP < 400)`;
             let response = await page.goto(targetUrl, {
