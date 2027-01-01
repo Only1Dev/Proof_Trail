@@ -251,15 +251,19 @@ export function ProjectOverviewClient({
         </div>
 
         <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            disabled={busyAction !== null}
-            onClick={handleSeedDemo}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
-          >
-            <Sparkles className="h-3.5 w-3.5 text-amber-500" />
-            Seed EventHub Demo (C1-C6)
-          </button>
+          {/prooftrail-demo-target|localhost:4000|127\.0\.0\.1:4000/i.test(
+            project.applicationUrl,
+          ) && (
+            <button
+              type="button"
+              disabled={busyAction !== null}
+              onClick={handleSeedDemo}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-amber-500" />
+              Seed EventHub Demo (C1-C6)
+            </button>
+          )}
           <Link
             href={`/projects/${projectId}/claims`}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
