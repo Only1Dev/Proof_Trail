@@ -10,12 +10,13 @@ COPY apps/worker/package.json apps/worker/
 COPY apps/web/package.json apps/web/
 COPY apps/demo-target/package.json apps/demo-target/
 
-RUN npm ci --workspace=packages/shared --workspace=apps/worker --include-workspace-root=false
+RUN npm ci --workspace=packages/shared --workspace=apps/demo-target --workspace=apps/worker --include-workspace-root=false
 
 COPY packages/shared/ packages/shared/
+COPY apps/demo-target/ apps/demo-target/
 COPY apps/worker/ apps/worker/
 
-RUN npm run build --workspace=packages/shared && npm run build --workspace=apps/worker
+RUN npm run build --workspace=packages/shared && npm run build --workspace=apps/demo-target && npm run build --workspace=apps/worker
 
 USER pwuser
 
